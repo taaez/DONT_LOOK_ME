@@ -22,6 +22,7 @@
     python src/person_mask.py --source picamera --weights weights/yolov8n-seg_ncnn_model --imgsz 320
 """
 import argparse
+from lan_mode import LanMode, add_lan_mode
 import csv
 import signal
 import time
@@ -106,6 +107,7 @@ def export_model(args: argparse.Namespace) -> None:
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser()
+    add_lan_mode(p)
     p.add_argument("--source", default="0",
                    help="웹캠 번호, 'picamera', 영상/이미지 경로, 스트림 주소(http://, rtsp://)")
     p.add_argument("--weights", default=str(DEFAULT_WEIGHTS),
@@ -146,6 +148,9 @@ def main() -> None:
     signal.signal(signal.SIGINT, signal.default_int_handler)
     signal.signal(signal.SIGTERM, _stop)
     args = parse_args()
+    lan = LanMode(args.lan_mode) if args.lan_mode else None
+    if lan:
+        args.single = True
     if args.export:
         export_model(args)
         return
@@ -208,7 +213,7 @@ def main() -> None:
         raise SystemExit(f"소스를 열 수 없음: {args.source}")
 
     streamer = None
-    if args.stream:
+    if args.stream and not lan:
         from stream import MJPEGStreamer
         streamer = MJPEGStreamer(args.stream)
         print(f"실시간 화면: 브라우저에서 http://<이 기기 주소>:{args.stream} "
@@ -280,6 +285,24 @@ def main() -> None:
 
             t_out0 = time.perf_counter()
             view = out if args.single else side_by_side(frame, out, args.view_width)
+
+            if lan:
+                maintenance = lan.maintenance()
+                if maintenance:
+                    view = out.copy()
+                    label = f"MAINTENANCE  {info['status']}  {info.get('predict_ms', 0):.0f} ms"
+                    cv2.putText(view, label, (8, 24), cv2.FONT_HERSHEY_SIMPLEX,
+                                0.55, (0, 220, 255), 2, cv2.LINE_AA)
+                if args.stream and maintenance and streamer is None:
+                    from stream import MJPEGStreamer
+                    try:
+                        streamer = MJPEGStreamer(args.stream, local_only=True)
+                    except OSError as error:
+                        print(f"Maintenance preview disabled: {error}")
+                        args.stream = 0
+                elif not maintenance and streamer:
+                    streamer.close()
+                    streamer = None
 
             if args.save and writer is None:
                 h, w = view.shape[:2]

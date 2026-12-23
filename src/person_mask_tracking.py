@@ -1,5 +1,6 @@
 """Camera/video runner with bounded look-ahead for missing segmentation frames."""
 import argparse
+from lan_mode import LanMode, add_lan_mode
 from collections import deque
 import csv
 from pathlib import Path
@@ -24,6 +25,7 @@ def instance_masks(result, shape):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    add_lan_mode(p)
     p.add_argument("--source", default="0")
     p.add_argument("--weights", default=str(Path(__file__).resolve().parents[1] / "weights/yolov8n-seg.pt"))
     p.add_argument("--imgsz", type=int, default=320)
@@ -41,6 +43,7 @@ def main():
     p.add_argument("--no-show", action="store_true")
     p.add_argument("--fullscreen", action="store_true")
     args = p.parse_args()
+    lan = LanMode(args.lan_mode) if args.lan_mode else None
     if args.max_gap < 1 or args.dilate < 0 or not 0 <= args.min_iou <= 1 or args.max_distance <= 0:
         p.error("Invalid tracking parameters")
     drops = {int(x) for x in args.drop_frames.split(",") if x.strip()}
@@ -72,16 +75,24 @@ def main():
         view = render(item, args.dilate)
         color = {"DETECTED": (0, 255, 0), "TRACKED": (0, 200, 255),
                  "PROTECTED": (0, 0, 255)}[item.state]
-        panel = np.zeros((150, view.shape[1], 3), np.uint8)
-        lines = [f"FRAME #{item.number}  {item.state}  anchors={item.anchors or '-'}",
-                 "MISSED (newest first): " + ",".join(map(str, missed)),
-                 "RECENT: " + " ".join(list(recent)[:4]),
-                 " ".join(list(recent)[4:]),
-                 "GREEN=detected YELLOW=tracked RED=protected"]
-        for i, line in enumerate(lines):
-            cv2.putText(panel, line, (8, 23 + 27 * i), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.45, color, 1, cv2.LINE_AA)
-        view = np.vstack([panel, view])
+        if not lan or lan.maintenance():
+            panel = np.zeros((150, view.shape[1], 3), np.uint8)
+            lines = [f"FRAME #{item.number}  {item.state}  anchors={item.anchors or '-'}",
+                     "MISSED (newest first): " + ",".join(map(str, missed)),
+                     "RECENT: " + " ".join(list(recent)[:4]),
+                     " ".join(list(recent)[4:]),
+                     "GREEN=detected YELLOW=tracked RED=protected"]
+            for i, line in enumerate(lines):
+                cv2.putText(panel, line, (8, 23 + 27 * i), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.45, color, 1, cv2.LINE_AA)
+            if not lan:
+                view = np.vstack([panel, view])
+            else:
+                # Keep the frame dimensions constant when recording across transitions.
+                rows = min(len(panel), len(view))
+                view[:rows] = panel[:rows]
+                cv2.putText(view, "MAINTENANCE", (8, len(view)-10),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2)
         if args.save:
             if writer is None:
                 Path(args.save).parent.mkdir(parents=True, exist_ok=True)
