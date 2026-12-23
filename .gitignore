@@ -18,5 +18,11 @@ out*.jpg
 weights/*_ncnn_model/
 weights/*.onnx
 
+# 암호화 보관: 열쇠와 잠긴 원본은 절대 올리지 않음
+*.key
+vault_keys.txt
+vault/
+*.age
+
 # OS
 .DS_Store
