@@ -31,7 +31,7 @@ class _DualStackServer(ThreadingHTTPServer):
 
 
 class MJPEGStreamer:
-    def __init__(self, port: int, quality: int = 80, *, local_only: bool = False):
+    def __init__(self, port: int, quality: int = 80):
         self.quality = quality
         self.frame = None
         self.seq = 0
@@ -66,8 +66,6 @@ class MJPEGStreamer:
                             streamer.cond.wait_for(lambda: streamer.seq != last or not streamer.running,
                                                    timeout=2.0)
                             frame, last = streamer.frame, streamer.seq
-                        if not streamer.running:
-                            return
                         if frame is None:
                             continue
                         ok, jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, streamer.quality])
@@ -80,15 +78,12 @@ class MJPEGStreamer:
                 except (BrokenPipeError, ConnectionResetError):
                     pass  # 브라우저 탭을 닫음
 
-        if local_only:
-            self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        else:
-            try:
-                self.server = _DualStackServer(("::", port), Handler)
-            except OSError:  # IPv6를 못 쓰는 환경
-                self.server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
-                self.server.daemon_threads = True
-        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+        try:
+            self.server = _DualStackServer(("::", port), Handler)
+        except OSError:  # IPv6를 못 쓰는 환경
+            self.server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+            self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def update(self, frame) -> None:
         """최신 화면을 넘긴다 (복사하지 않음: 호출하는 쪽이 매 프레임 새 배열을 만든다)."""
