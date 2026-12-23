@@ -148,6 +148,8 @@ def parse_args() -> argparse.Namespace:
                    help="잠그는 열쇠(age1...)가 적힌 파일. 한 줄에 하나, 여러 개 가능")
     p.add_argument("--vault-hours", type=float, default=24, help="보관 시간. 지나면 자동 삭제")
     p.add_argument("--vault-segment", type=float, default=60, help="파일 하나의 길이(초)")
+    p.add_argument("--vault-fps", type=float, default=None,
+                   help="보관 영상의 FPS (기본: --fps와 같음). 낮추면 CPU와 용량이 준다")
     p.add_argument("--vault-tmp", default="/dev/shm/dontlookme",
                    help="잠그기 전 원본을 잠깐 두는 메모리 폴더")
     p.add_argument("--export", choices=["ncnn", "onnx"], help="모델 변환 후 종료")
@@ -230,7 +232,7 @@ def main() -> None:
         from vault import RawVault
         vault = RawVault(Path(args.vault).expanduser(), Path(args.vault_keys).expanduser(),
                          hours=args.vault_hours, segment=args.vault_segment,
-                         fps=args.fps if args.fps > 0 else 15, tmp=args.vault_tmp)
+                         fps=args.vault_fps or (args.fps if args.fps > 0 else 15), tmp=args.vault_tmp)
         if args.save or args.stream or not args.single:
             print("[주의] --save, --stream, 분할 화면은 잠기지 않은 원본을 내보낼 수 있다. "
                   "실제 장치에서는 --single만 쓸 것")

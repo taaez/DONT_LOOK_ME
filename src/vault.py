@@ -3,6 +3,8 @@
 - 이 장치에는 잠그는 열쇠(공개키)만 둔다. 저장된 파일은 이 장치에서도 열 수 없다.
 - 잠기지 않은 원본은 메모리(tmpfs)에만 잠깐 있고 SD카드에는 잠근 파일만 쓴다.
 - 보관 시간이 지난 파일은 자동으로 지운다. 시계를 믿을 수 없으면 시간 기준 삭제를 멈춘다.
+- 영상 만들기와 잠그기는 다른 스레드에서 한다. SD카드가 느려져도 프레임을 계속 받고,
+  아직 못 잠근 1분짜리 파일은 메모리에서 기다린다.
 - 저장이 실패해도 가림과 화면 출력은 계속된다. 상태는 status()로 알려 준다.
 """
 import queue
@@ -44,12 +46,15 @@ def check_keys(path) -> str:
 
 class RawVault:
     def __init__(self, folder, keys, hours=24.0, segment=60.0, fps=15,
-                 tmp="/dev/shm/dontlookme", min_free_gb=3.0):
+                 tmp="/dev/shm/dontlookme", min_free_gb=3.0, tmp_reserve_mb=40):
         self.folder, self.keys, self.tmp = Path(folder), Path(keys), Path(tmp)
         self.keep_s, self.segment, self.fps = hours * 3600, segment, fps
         self.min_free = min_free_gb * 1024 ** 3
+        self.tmp_reserve = tmp_reserve_mb * 1024 ** 2
         self.q = queue.Queue(maxsize=30)
-        self.dropped = 0
+        self.todo = queue.Queue()   # 다 만들어서 잠그기를 기다리는 파일
+        self.dropped = 0            # 영상 만들기가 밀려 빠진 프레임
+        self.lost = 0               # 메모리가 모자라 잠그지 못하고 버린 파일
         self.writer = self.part = self.prev = None
         self.seg_start = self.written = 0
         self.last_ok = time.monotonic()
@@ -64,7 +69,9 @@ class RawVault:
         else:
             self._prepare()
         self.thread = threading.Thread(target=self._run, daemon=True)
+        self.locker = threading.Thread(target=self._lock_loop, daemon=True)
         self.thread.start()
+        self.locker.start()
 
     # ---- 메인 루프에서 부르는 것 ----
     def push(self, frame) -> None:
@@ -78,6 +85,7 @@ class RawVault:
 
     def healthy(self) -> bool:
         return (not self.problem and not self.failed and self.thread.is_alive()
+                and self.locker.is_alive()
                 and time.monotonic() - self.last_ok < self.segment * 2.5 + 10)
 
     def status(self) -> str:
@@ -90,10 +98,12 @@ class RawVault:
         """남은 프레임까지 잠그고 끝낸다."""
         self.q.put(None)
         self.thread.join(timeout=30)
-        if self.dropped:
-            print(f"[보관] 저장이 밀려 빠진 프레임: {self.dropped}장")
+        self.todo.put(None)
+        self.locker.join(timeout=60)
+        if self.dropped or self.lost:
+            print(f"[보관] 빠진 프레임 {self.dropped}장, 버린 파일 {self.lost}개")
 
-    # ---- 저장 스레드 ----
+    # ---- 영상 만드는 스레드와 잠그는 스레드 ----
     def _prepare(self) -> None:
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
@@ -159,25 +169,51 @@ class RawVault:
         self.prev = frame
 
     def _finish(self) -> None:
+        """다 만든 1분 파일을 잠그는 스레드에 넘긴다. 여기서는 SD카드를 기다리지 않는다."""
         if self.writer is None:
             return
         self.writer.release()
         self.writer = None
-        out = self.folder / (self.part.stem + SUFFIX)
+        self.todo.put(self.part)
+        self.part = None
+        # SD카드가 오래 막히면 메모리가 차기 전에 가장 오래 기다린 파일부터 버린다
+        while shutil.disk_usage(self.tmp).free < self.tmp_reserve:
+            try:
+                old = self.todo.get_nowait()
+            except queue.Empty:
+                break
+            old.unlink(missing_ok=True)
+            self.lost += 1
+            self.failed = True
+            print("[보관] 저장 장치가 너무 느려 1분을 버림")
+
+    def _lock_loop(self) -> None:
+        while (part := self.todo.get()) is not None:
+            try:
+                self._lock(part)
+            except Exception as e:
+                print(f"[보관] 저장 실패: {e}")
+                self.failed = True
+            finally:
+                try:
+                    part.unlink(missing_ok=True)   # 실패해도 잠기지 않은 원본은 남기지 않는다
+                except OSError as e:
+                    print(f"[보관] 임시 파일 삭제 실패: {e}")
+
+    def _lock(self, part: Path) -> None:
+        out = self.folder / (part.stem + SUFFIX)
         n = 1
         while out.exists():      # 시계가 되돌아가 이름이 겹치는 경우
-            out = self.folder / f"{self.part.stem}_{n}{SUFFIX}"
+            out = self.folder / f"{part.stem}_{n}{SUFFIX}"
             n += 1
         half = out.with_name(out.name + ".part")
         self._cleanup()          # 자리를 먼저 만든다
-        r = subprocess.run(["age", "-R", str(self.keys), "-o", str(half), str(self.part)],
-                           capture_output=True, text=True, timeout=60)
+        r = subprocess.run(["age", "-R", str(self.keys), "-o", str(half), str(part)],
+                           capture_output=True, text=True, timeout=300)
         if r.returncode:
             half.unlink(missing_ok=True)
             raise RuntimeError(r.stderr.strip())
         half.rename(out)
-        self.part.unlink()
-        self.part = None
         self.last_ok, self.failed = time.monotonic(), False
         self.saved += 1
 
