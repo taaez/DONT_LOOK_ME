@@ -1,0 +1,205 @@
+"""원본 영상을 1분 단위로 잠가서 보관한다 (age 공개키 암호화).
+
+- 이 장치에는 잠그는 열쇠(공개키)만 둔다. 저장된 파일은 이 장치에서도 열 수 없다.
+- 잠기지 않은 원본은 메모리(tmpfs)에만 잠깐 있고 SD카드에는 잠근 파일만 쓴다.
+- 보관 시간이 지난 파일은 자동으로 지운다. 시계를 믿을 수 없으면 시간 기준 삭제를 멈춘다.
+- 저장이 실패해도 가림과 화면 출력은 계속된다. 상태는 status()로 알려 준다.
+"""
+import queue
+import shutil
+import subprocess
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+
+NAME_FORMAT = "%Y%m%d_%H%M%S"
+SUFFIX = ".mp4.age"
+
+
+def file_time(path: Path):
+    """파일 이름에 적힌 촬영 시작 시각(초). 우리 파일이 아니면 None."""
+    try:
+        return datetime.strptime(path.name[:15], NAME_FORMAT).timestamp()
+    except ValueError:
+        return None
+
+
+def check_keys(path) -> str:
+    """잠그는 열쇠 파일이 쓸 수 있는 상태면 빈 문자열, 아니면 이유를 돌려준다."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as e:
+        return f"열쇠 파일을 읽을 수 없음: {e}"
+    if "AGE-SECRET-KEY" in text.upper():
+        return "여는 열쇠(개인키)가 들어 있음. 이 장치에서 지우고 새 열쇠를 만들 것"
+    if not any(line.strip().startswith("age1") for line in text.splitlines()):
+        return "잠그는 열쇠(age1로 시작)가 없음"
+    if shutil.which("age") is None:
+        return "age가 설치되지 않음 (sudo apt install age)"
+    return ""
+
+
+class RawVault:
+    def __init__(self, folder, keys, hours=24.0, segment=60.0, fps=15,
+                 tmp="/dev/shm/dontlookme", min_free_gb=3.0):
+        self.folder, self.keys, self.tmp = Path(folder), Path(keys), Path(tmp)
+        self.keep_s, self.segment, self.fps = hours * 3600, segment, fps
+        self.min_free = min_free_gb * 1024 ** 3
+        self.q = queue.Queue(maxsize=30)
+        self.dropped = 0
+        self.writer = self.part = self.prev = None
+        self.seg_start = self.written = 0
+        self.last_ok = time.monotonic()
+        self.failed = False
+        self.saved = 0           # 이번 실행에서 잠가 저장한 파일 수
+        # 시계 점검: 실제 시각과 부팅 후 경과 시간이 함께 흐르는지 본다
+        self.clock_base = time.time() - time.monotonic()
+        self.no_delete_until = 0.0
+        self.problem = check_keys(self.keys)
+        if self.problem:
+            print(f"[보관] 원본을 저장하지 않음: {self.problem}")
+        else:
+            self._prepare()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    # ---- 메인 루프에서 부르는 것 ----
+    def push(self, frame) -> None:
+        """원본 프레임을 넘긴다. 저장이 밀려도 기다리지 않는다."""
+        if self.problem:
+            return
+        try:
+            self.q.put_nowait((time.monotonic(), time.time(), frame))
+        except queue.Full:
+            self.dropped += 1
+
+    def healthy(self) -> bool:
+        return (not self.problem and not self.failed and self.thread.is_alive()
+                and time.monotonic() - self.last_ok < self.segment * 2.5 + 10)
+
+    def status(self) -> str:
+        """OK: 잘 저장되는 중, WAIT: 아직 첫 파일을 저장하기 전, FAIL: 저장이 안 됨."""
+        if not self.healthy():
+            return "FAIL"
+        return "OK" if self.saved else "WAIT"
+
+    def close(self) -> None:
+        """남은 프레임까지 잠그고 끝낸다."""
+        self.q.put(None)
+        self.thread.join(timeout=30)
+        if self.dropped:
+            print(f"[보관] 저장이 밀려 빠진 프레임: {self.dropped}장")
+
+    # ---- 저장 스레드 ----
+    def _prepare(self) -> None:
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            self.folder.chmod(0o700)
+            self.tmp.mkdir(parents=True, exist_ok=True)
+            self.tmp.chmod(0o700)
+            for f in [*self.tmp.glob("*.mp4"), *self.folder.glob("*.part")]:
+                f.unlink()   # 지난번에 비정상 종료로 남은 것
+        except OSError as e:
+            self.problem = f"폴더를 준비할 수 없음: {e}"
+            print(f"[보관] 원본을 저장하지 않음: {self.problem}")
+            return
+        times = [t for t in map(file_time, self.folder.glob("*" + SUFFIX)) if t]
+        if times and time.time() < max(times) - 60:
+            self._distrust_clock("시계가 마지막 저장 시각보다 과거임")
+
+    def _distrust_clock(self, why: str) -> None:
+        self.no_delete_until = time.monotonic() + self.keep_s
+        print(f"[보관] {why}. 시간 기준 삭제를 {self.keep_s / 3600:g}시간 멈춤")
+
+    def _run(self) -> None:
+        while True:
+            try:
+                item = self.q.get(timeout=1.0)
+            except queue.Empty:
+                item = ()
+            try:
+                if item is None:
+                    self._finish()
+                    return
+                if item:
+                    self._add(*item)
+                elif self.writer and time.monotonic() - self.seg_start > self.segment:
+                    self._finish()
+            except Exception as e:
+                print(f"[보관] 저장 실패: {e}")
+                self.failed = True
+                self._discard()
+                if item is None:
+                    return
+
+    def _add(self, mono, wall, frame) -> None:
+        if self.writer and (mono - self.seg_start >= self.segment
+                            or frame.shape != self.prev.shape):
+            self._finish()
+        if self.writer is None:
+            stem = datetime.fromtimestamp(wall).strftime(NAME_FORMAT)
+            self.part = self.tmp / f"{stem}.mp4"
+            h, w = frame.shape[:2]
+            self.writer = cv2.VideoWriter(str(self.part), cv2.VideoWriter_fourcc(*"mp4v"),
+                                          self.fps, (w, h))
+            if not self.writer.isOpened():
+                raise RuntimeError(f"영상 파일을 열 수 없음: {self.part}")
+            self.seg_start, self.written, self.prev = mono, 0, frame
+        # 처리 속도가 느려도 재생 길이가 실제 시간과 같도록 직전 프레임으로 빈 시간을 채운다
+        target = int((mono - self.seg_start) * self.fps)
+        while self.written < target:
+            self.writer.write(self.prev)
+            self.written += 1
+        if self.written == target:
+            self.writer.write(frame)
+            self.written += 1
+        self.prev = frame
+
+    def _finish(self) -> None:
+        if self.writer is None:
+            return
+        self.writer.release()
+        self.writer = None
+        out = self.folder / (self.part.stem + SUFFIX)
+        n = 1
+        while out.exists():      # 시계가 되돌아가 이름이 겹치는 경우
+            out = self.folder / f"{self.part.stem}_{n}{SUFFIX}"
+            n += 1
+        half = out.with_name(out.name + ".part")
+        self._cleanup()          # 자리를 먼저 만든다
+        r = subprocess.run(["age", "-R", str(self.keys), "-o", str(half), str(self.part)],
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode:
+            half.unlink(missing_ok=True)
+            raise RuntimeError(r.stderr.strip())
+        half.rename(out)
+        self.part.unlink()
+        self.part = None
+        self.last_ok, self.failed = time.monotonic(), False
+        self.saved += 1
+
+    def _discard(self) -> None:
+        """실패했을 때 잠기지 않은 원본을 남기지 않는다."""
+        if self.writer:
+            self.writer.release()
+            self.writer = None
+        if self.part:
+            self.part.unlink(missing_ok=True)
+            self.part = None
+
+    def _cleanup(self) -> None:
+        base = time.time() - time.monotonic()
+        if abs(base - self.clock_base) > 120:
+            self._distrust_clock("시계가 갑자기 바뀜")
+        self.clock_base = base
+        files = sorted((t, f) for f in self.folder.glob("*" + SUFFIX) if (t := file_time(f)))
+        if time.monotonic() >= self.no_delete_until:
+            limit = time.time() - self.keep_s
+            while files and files[0][0] + self.segment < limit:
+                files.pop(0)[1].unlink(missing_ok=True)
+        while files and shutil.disk_usage(self.folder).free < self.min_free:
+            print("[보관] 저장 공간 부족, 가장 오래된 파일 삭제")
+            files.pop(0)[1].unlink(missing_ok=True)

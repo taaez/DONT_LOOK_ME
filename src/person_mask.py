@@ -98,6 +98,16 @@ def side_by_side(original: np.ndarray, masked: np.ndarray, max_width: int) -> np
     return view
 
 
+def draw_rec(view: np.ndarray, status: str) -> None:
+    """오른쪽 아래에 원본 보관 상태를 표시한다."""
+    text = f"REC {status}"
+    color = {"OK": (0, 200, 0), "WAIT": (0, 200, 255)}.get(status, (0, 0, 255))
+    (w, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
+    pos = (view.shape[1] - w - 10, view.shape[0] - 12)
+    cv2.putText(view, text, pos, cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4, cv2.LINE_AA)
+    cv2.putText(view, text, pos, cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2, cv2.LINE_AA)
+
+
 def export_model(args: argparse.Namespace) -> None:
     """라즈베리파이용 가벼운 포맷(ncnn/onnx)으로 변환한다. 결과는 weights 폴더 안에 생긴다."""
     path = YOLO(args.weights).export(format=args.export, imgsz=args.imgsz)
@@ -132,6 +142,14 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--no-af", action="store_true", help="Camera Module 3 연속 자동초점 끄기")
     p.add_argument("--stream", type=int, default=0, metavar="PORT",
                    help="브라우저 실시간 화면 포트 (예: 8000 -> http://<파이주소>:8000). 0이면 끔")
+    p.add_argument("--vault", default=None, metavar="FOLDER",
+                   help="원본을 1분 단위로 잠가서 보관할 폴더 (예: ~/vault)")
+    p.add_argument("--vault-keys", default=str(Path.home() / "vault_keys.txt"),
+                   help="잠그는 열쇠(age1...)가 적힌 파일. 한 줄에 하나, 여러 개 가능")
+    p.add_argument("--vault-hours", type=float, default=24, help="보관 시간. 지나면 자동 삭제")
+    p.add_argument("--vault-segment", type=float, default=60, help="파일 하나의 길이(초)")
+    p.add_argument("--vault-tmp", default="/dev/shm/dontlookme",
+                   help="잠그기 전 원본을 잠깐 두는 메모리 폴더")
     p.add_argument("--export", choices=["ncnn", "onnx"], help="모델 변환 후 종료")
     return p.parse_args()
 
@@ -207,6 +225,16 @@ def main() -> None:
     if not cap.isOpened():
         raise SystemExit(f"소스를 열 수 없음: {args.source}")
 
+    vault = None
+    if args.vault:
+        from vault import RawVault
+        vault = RawVault(Path(args.vault).expanduser(), Path(args.vault_keys).expanduser(),
+                         hours=args.vault_hours, segment=args.vault_segment,
+                         fps=args.fps if args.fps > 0 else 15, tmp=args.vault_tmp)
+        if args.save or args.stream or not args.single:
+            print("[주의] --save, --stream, 분할 화면은 잠기지 않은 원본을 내보낼 수 있다. "
+                  "실제 장치에서는 --single만 쓸 것")
+
     streamer = None
     if args.stream:
         from stream import MJPEGStreamer
@@ -276,6 +304,8 @@ def main() -> None:
                 out, info = frame, {"status": "read_fail"}
             else:
                 last_shape = frame.shape
+                if vault:
+                    vault.push(frame)
                 out, info = process(frame)
 
             t_out0 = time.perf_counter()
@@ -287,6 +317,9 @@ def main() -> None:
                             (0, 0, 0), 4, cv2.LINE_AA)
                 cv2.putText(view, label, (10, view.shape[0] - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
                             (0, 255, 255), 1, cv2.LINE_AA)
+
+            if vault:
+                draw_rec(view, vault.status())
 
             if args.save and writer is None:
                 h, w = view.shape[:2]
@@ -363,6 +396,8 @@ def main() -> None:
     finally:
         t_end = time.perf_counter()
         cap.release()
+        if vault:
+            vault.close()
         if writer:
             if not is_file:
                 write_until(t_end)  # 마지막 프레임 이후 ~ 종료 시점까지 채우기
