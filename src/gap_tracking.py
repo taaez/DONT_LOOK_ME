@@ -2,7 +2,8 @@
 
 - 사람마다 따로 처리하고, 애매하면 가린다.
 - max_gap 프레임 안에 돌아오면 앞뒤 마스크로 보간한다.
-- 안 돌아오면 [마지막 위치 + 예측 위치]를 계속 가린다.
+- 안 돌아오면 [마지막 위치 + 예측 위치]를 최대 max_cover초까지 가린다.
+  다시 잡히거나 예측 위치가 화면 밖으로 나가면 바로 지운다.
   cover_changes를 켜면 마지막으로 잡힌 프레임과 달라진 곳도 가린다 (기본은 꺼짐).
 - 가릴 사람이 없으면 원본을 그대로 낸다. 0명이라는 이유로 검은 화면을 내지 않는다.
 
@@ -43,10 +44,11 @@ class Person:
 
 @dataclass(eq=False)
 class Known:
-    """지금 화면에 있다고 보는 사람. 놓쳐도 해제 조건을 채울 때까지 남는다."""
+    """지금 화면에 있다고 보는 사람. 놓쳐도 _gone이나 _release가 지울 때까지 남는다."""
     last: Person                # 마지막으로 실제 검출된 모습
     number: int                 # 그때의 프레임 번호와 시각
     time: float
+    since: float = 0.0          # 가림 시간을 재는 시작점. 고장으로 화면을 못 본 시간만큼 뒤로 민다.
     missed: int = 0             # 연속으로 놓친 프레임 수
     predicted: np.ndarray = None  # 칼만 예측 박스. 번호가 지워지면 마지막 값을 유지한다.
     reference: np.ndarray = None  # 마지막으로 검출된 프레임 (1/4 크기). 놓친 동안 바꾸지 않는다.
@@ -142,17 +144,16 @@ def shape_iou(a, b):
 
 class GapTracker:
     def __init__(self, max_gap=3, min_iou=0.15, max_distance=0.25, same_overlap=0.5,
-                 high_conf=0.25, exit_seconds=1.5, background=None,
-                 cover_changes=False, change_diff=25, change_seconds=10.0, background_diff=25, background_changed=0.03, background_frames=5):
+                 high_conf=0.25, max_cover=1.5, background=None,
+                 cover_changes=False, change_diff=25, background_diff=25, background_changed=0.03, background_frames=5):
         self.max_gap = max_gap
         self.min_iou = min_iou
         self.max_distance = max_distance        # 화면 대각선 대비 최대 이동 거리
         self.same_overlap = same_overlap        # 이만큼 겹치면 같은 사람
         self.high_conf = high_conf              # 이 이상이면 무조건 가림
-        self.exit_seconds = exit_seconds        # 예측이 화면 밖일 때 이 시간이 지나면 해제
+        self.max_cover = max_cover              # 놓친 사람을 가리는 최대 시간(초). 0이면 제한 없음
         self.cover_changes = cover_changes      # 마지막으로 잡힌 프레임과 달라진 곳도 가릴지
         self.change_diff = change_diff          # 마지막으로 잡힌 프레임과 이보다 다르면 "달라진 곳"
-        self.change_seconds = change_seconds    # 이 시간이 지나면 달라진 곳을 더 넓히지 않고 그대로 둔다
         self.background = background            # 사람이 없는 방 사진 (BGR). 없으면 배경 비교를 안 함
         self.background_diff = background_diff  # 이보다 밝기/색이 다르면 "달라진 픽셀"
         self.background_changed = background_changed  # 달라진 픽셀이 이 비율 이하면 빈 방
@@ -160,6 +161,7 @@ class GapTracker:
         self.known = []
         self.pending = deque()
         self.failures = 0                       # 연속으로 분석하지 못한 프레임 수
+        self.analyzed_at = 0.0                  # 마지막으로 분석에 성공한 시각
         self.shape = None
         self._small_background = None
 
@@ -176,6 +178,11 @@ class GapTracker:
             item.small = shrink(item.image)
 
         analyzed = item.image is not None and not item.error
+        if analyzed:
+            if self.failures:   # 고장으로 못 본 동안에는 나갔는지 알 수 없으므로 가림 시간에서 뺀다
+                for known in self.known:
+                    known.since += item.time - self.analyzed_at
+            self.analyzed_at = item.time
         self.failures = 0 if analyzed else self.failures + 1
         # 분석하지 못한 화면은 가릴 자리를 알 때만, 그것도 max_gap번까지만 내보낸다.
         hold = item.image is None or (item.error and (self.failures > self.max_gap or not self.known))
@@ -188,7 +195,7 @@ class GapTracker:
             if known in links:
                 self._found(known, links[known], item)
             else:
-                self._missed(known, item, hold)
+                self._missed(known, item, hold, analyzed)
         for person in newcomers:
             self._add(person, item)
         if analyzed:
@@ -273,11 +280,11 @@ class GapTracker:
                     waiting.anchors = ";".join(filter(None, [waiting.anchors, anchor]))
             else:   # 시각이 이상하면 보간하지 않고 넓게 가린다
                 waiting.add(self._cover(known, predicted, waiting) + [person.mask], COVERED)
-        known.last, known.number, known.time = person, item.number, item.time
+        known.last, known.number, known.time, known.since = person, item.number, item.time, item.time
         known.missed, known.predicted, known.empty_count = 0, None, 0
         known.reference, known.moved = item.small, None
 
-    def _missed(self, known, item, hold):
+    def _missed(self, known, item, hold, analyzed):
         known.missed += 1
         predicted = item.predictions.get(known.last.track_id)
         if predicted is not None and np.isfinite(predicted).all():
@@ -290,20 +297,31 @@ class GapTracker:
         for waiting in self.pending:
             if known in waiting.waiting:
                 waiting.add(self._cover(known, waiting.waiting.pop(known), waiting), COVERED)
-        if not hold:
+        if analyzed and self._gone(known, item):
+            self.known.remove(known)    # 이번 프레임부터 바로 가림을 지운다
+        elif not hold:
             item.add(self._cover(known, known.predicted, item), COVERED)
+
+    def _gone(self, known, item):
+        """예측 위치가 화면 밖이면 나간 것으로 본다. 그 밖에는 max_cover초까지만 가린다.
+
+        ByteTrack이 번호를 지우면 예측이 멈춘다. 천천히 나간 사람은 예측이 가장자리에 걸친 채
+        남을 수 있어서 시간 제한이 꼭 필요하다.
+        """
+        if known.predicted is not None and outside(known.predicted, self.shape):
+            return True
+        return self.max_cover > 0 and item.time - known.since >= self.max_cover
 
     def _cover(self, known, predicted, item):
         """돌아오지 않은 사람을 가릴 자리: 마지막 위치 + 예측 위치 (+ 달라진 곳)."""
         masks = cover_masks(known, predicted)
         if not self.cover_changes:
             return masks
-        if item.time - known.time <= self.change_seconds or known.moved is None:
-            # 같은 프레임에서 함께 놓친 사람들은 기준이 같으므로 한 번만 계산한다.
-            key = id(known.reference)
-            if key not in item.moved:
-                item.moved[key] = self._moved(item.small, known.reference)
-            known.moved = item.moved[key]
+        # 같은 프레임에서 함께 놓친 사람들은 기준이 같으므로 한 번만 계산한다.
+        key = id(known.reference)
+        if key not in item.moved:
+            item.moved[key] = self._moved(item.small, known.reference)
+        known.moved = item.moved[key]
         if known.moved.any():
             masks.append(cv2.resize(known.moved.astype(np.uint8), self.shape[::-1],
                                     interpolation=cv2.INTER_NEAREST) > 0)
@@ -327,10 +345,11 @@ class GapTracker:
         if any(np.count_nonzero(person.small & k.last.small) >= 0.8 * area
                for k in self.known if not k.missed):
             return
-        self.known.append(Known(person, item.number, item.time, reference=item.small))
+        self.known.append(Known(person, item.number, item.time, since=item.time, reference=item.small))
 
     # ---- 가림 해제 ----
     def _release(self, item):
+        """빈 방 사진이 있으면 시간 제한 전에도 빈 자리의 가림을 푼다."""
         lost = [k for k in self.known if k.missed > self.max_gap]
         if not lost:
             return
@@ -342,10 +361,6 @@ class GapTracker:
             seen = cv2.dilate(self._fit(seen, changed), np.ones((5, 5), np.uint8)) > 0
             leftover = despeckle(changed & ~seen) > 0
         for known in lost:
-            if known.predicted is not None and outside(known.predicted, self.shape):
-                if item.time - known.time >= self.exit_seconds:
-                    self.known.remove(known)
-                continue
             if changed is None:     # 배경 사진이 없으면 비었는지 알 수 없으므로 계속 가린다
                 continue
             spots = [self._fit(m, changed) > 0 for m in cover_masks(known, known.predicted)]

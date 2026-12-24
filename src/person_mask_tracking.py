@@ -192,8 +192,9 @@ def parse_args():
     p.add_argument("--max-distance", type=float, default=0.25, help="화면 대각선 대비 최대 이동 거리")
     p.add_argument("--same-overlap", type=float, default=0.5, help="가리던 자리와 이만큼 겹치면 같은 사람")
     p.add_argument("--track-buffer", type=int, default=22, help="ByteTrack이 놓친 번호를 기억하는 프레임 수")
-    p.add_argument("--exit-seconds", type=float, default=1.5, help="예측이 화면 밖일 때 해제까지의 시간")
-    p.add_argument("--background", help="빈 방 사진. 없으면 화면 안에서 놓친 사람을 계속 가림")
+    p.add_argument("--max-cover", type=float, default=1.5,
+                   help="놓친 사람을 가리는 최대 시간(초). 짧으면 잔상이, 길면 노출이 줄어듦. 0이면 제한 없음")
+    p.add_argument("--background", help="빈 방 사진 (선택). 빈 자리의 가림을 더 일찍 풂")
     p.add_argument("--capture-background", metavar="PATH", help="빈 방 사진을 찍어 저장하고 종료")
     p.add_argument("--cover-changes", action="store_true",
                    help="놓친 동안 마지막으로 잡힌 프레임과 달라진 곳도 가림 (노출은 줄고 과다 가림은 늘어남)")
@@ -207,7 +208,7 @@ def parse_args():
     args = p.parse_args()
     if (args.max_gap < 1 or args.dilate < 0 or not 0 <= args.min_iou <= 1 or args.max_distance <= 0
             or not 0 < args.same_overlap <= 1 or not 0 < args.low_conf <= args.conf
-            or args.track_buffer < args.max_gap):
+            or args.track_buffer < args.max_gap or args.max_cover < 0):
         p.error("설정값이 잘못됨")
     return args
 
@@ -237,14 +238,12 @@ def main():
         background = cv2.imread(args.background)
         if background is None:
             raise SystemExit(f"빈 방 사진을 읽을 수 없음: {args.background}")
-    else:
-        print("[안내] --background가 없어서, 화면 안에서 놓친 사람은 다시 잡힐 때까지 계속 가립니다.")
 
     if not source.open() and not source.live:
         raise SystemExit("영상을 열 수 없음")
     byte = ByteTrack(args.conf, args.low_conf, args.track_buffer)
     tracker = GapTracker(args.max_gap, args.min_iou, args.max_distance, args.same_overlap,
-                         args.conf, args.exit_seconds, background, cover_changes=args.cover_changes)
+                         args.conf, args.max_cover, background, cover_changes=args.cover_changes)
     fps = (source.cap.get(cv2.CAP_PROP_FPS) if source.cap else 0) or args.fps or 15
     recent, missed = deque(maxlen=8), deque(maxlen=16)
     writer = log = last_view = None
