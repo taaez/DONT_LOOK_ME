@@ -1,123 +1,411 @@
-"""Bounded, bidirectional instance-mask interpolation for captured frames."""
-from dataclasses import dataclass
+"""놓친 프레임 보간: 사람을 잠깐 놓쳐도 가림이 풀리지 않게 한다. (규칙: docs/놓친프레임보간.md)
+
+- 사람마다 따로 처리하고, 애매하면 가린다.
+- max_gap 프레임 안에 돌아오면 앞뒤 마스크로 보간한다.
+- 안 돌아오면 [마지막 위치 + 예측 위치]를 계속 가린다.
+  cover_changes를 켜면 마지막으로 잡힌 프레임과 달라진 곳도 가린다 (기본은 꺼짐).
+- 가릴 사람이 없으면 원본을 그대로 낸다. 0명이라는 이유로 검은 화면을 내지 않는다.
+
+YOLO와 카메라를 모르는 순수 로직이라 tools/test_gap_tracking.py로 따로 시험할 수 있다.
+"""
+from collections import deque
+from dataclasses import dataclass, field
+
 import cv2
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+FILL = (40, 40, 40)
+DETECTED, TRACKED, COVERED, HOLD = "DETECTED", "TRACKED", "COVERED", "HOLD"
+_RANK = {DETECTED: 0, TRACKED: 1, COVERED: 2, HOLD: 3}
 
-@dataclass
+
+@dataclass(eq=False)
+class Person:
+    """한 프레임에서 검출된 사람 하나."""
+    mask: np.ndarray            # 원본 크기 bool 마스크 (비어 있으면 안 됨)
+    box: np.ndarray = None      # x1, y1, x2, y2
+    score: float = 1.0
+    track_id: int = None        # ByteTrack 번호. 없어도 동작한다.
+
+    def __post_init__(self):
+        if self.box is None:
+            y, x = np.nonzero(self.mask)
+            self.box = (x.min(), y.min(), x.max() + 1, y.max() + 1)
+        self.box = np.asarray(self.box, float)
+        # 짝짓기는 줄인 마스크로 계산한다. 매 프레임 하는 계산이라 라즈베리파이 부담을 줄이려는 것.
+        self.step = 4 if min(self.mask.shape) >= 240 else 1
+        self.small = self.mask[::self.step, ::self.step]
+        y, x = np.nonzero(self.small)
+        self.center = (np.array([x.mean(), y.mean()]) * self.step if len(x)
+                       else (self.box[:2] + self.box[2:]) / 2)
+
+
+@dataclass(eq=False)
+class Known:
+    """지금 화면에 있다고 보는 사람. 놓쳐도 해제 조건을 채울 때까지 남는다."""
+    last: Person                # 마지막으로 실제 검출된 모습
+    number: int                 # 그때의 프레임 번호와 시각
+    time: float
+    missed: int = 0             # 연속으로 놓친 프레임 수
+    predicted: np.ndarray = None  # 칼만 예측 박스. 번호가 지워지면 마지막 값을 유지한다.
+    reference: np.ndarray = None  # 마지막으로 검출된 프레임 (1/4 크기). 놓친 동안 바꾸지 않는다.
+    moved: np.ndarray = None    # 그 프레임과 달라진 곳 (1/4 크기 bool)
+    empty_count: int = 0        # 가린 자리가 빈 방과 같았던 연속 프레임 수
+
+
+@dataclass(eq=False)
 class Frame:
     number: int
     time: float
-    image: np.ndarray
-    masks: list
-    error: bool = False
-    state: str = "DETECTED"
-    anchors: str = ""
+    image: np.ndarray           # None이면 카메라가 화면을 못 준 것
+    people: list = field(default_factory=list)
+    predictions: dict = field(default_factory=dict)  # 놓친 번호 -> 칼만 예측 박스
+    error: bool = False         # 추론 오류
     captured_at: float = 0.0
+    # 아래는 GapTracker가 채운다.
+    small: np.ndarray = None    # 비교용 1/4 크기 화면
+    moved: dict = field(default_factory=dict)    # 비교 결과를 같은 프레임 안에서 다시 쓰기 위한 것
+    masks: list = field(default_factory=list)
+    state: str = DETECTED
+    anchors: str = ""
+    waiting: dict = field(default_factory=dict)  # 아직 결론이 안 난 사람 -> 그 프레임의 예측 박스
 
-
-def center(mask):
-    y, x = np.nonzero(mask)
-    return np.array([x.mean(), y.mean()])
+    def add(self, masks, state):
+        self.masks.extend(masks)
+        if _RANK[state] > _RANK[self.state]:
+            self.state = state
 
 
 def shift(mask, delta):
-    return cv2.warpAffine(mask.astype(np.uint8),
-                          np.float32([[1, 0, delta[0]], [0, 1, delta[1]]]),
-                          (mask.shape[1], mask.shape[0]),
-                          flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT) > 0
+    """마스크를 옮긴다. 화면 밖으로 나간 부분은 버린다. 겹치는 네모만 복사해서 warpAffine보다 빠르다."""
+    h, w = mask.shape
+    dx, dy = (int(np.floor(d + 0.5)) for d in delta)
+    out = np.zeros_like(mask)
+    if abs(dx) < w and abs(dy) < h:
+        out[max(dy, 0):h + min(dy, 0), max(dx, 0):w + min(dx, 0)] = \
+            mask[max(-dy, 0):h - max(dy, 0), max(-dx, 0):w - max(dx, 0)]
+    return out
 
 
-def pair_masks(left, right, min_iou=0.15, max_distance=0.25):
-    """Motion-aligned Mask IoU with explicit unmatched choices (Hungarian)."""
-    n, m = len(left), len(right)
-    cost = np.full((n + m, n + m), 1e6)
-    cost[:n, m:] = 1
-    cost[n:, :m] = 1
-    cost[n:, m:] = 0
-    for i, a in enumerate(left):
-        for j, b in enumerate(right):
-            delta = center(b) - center(a)
-            if np.linalg.norm(delta) > max_distance * np.hypot(*a.shape):
-                continue
-            moved = shift(a, delta)
-            union = np.count_nonzero(moved | b)
-            iou = np.count_nonzero(moved & b) / union if union else 0
-            if iou >= min_iou:
-                cost[i, j] = 1 - iou
-    rows, cols = linear_sum_assignment(cost)
-    return [(i, j) for i, j in zip(rows, cols)
-            if i < n and j < m and cost[i, j] < 1e6]
+def box_center(box):
+    return (box[:2] + box[2:]) / 2
+
+
+def outside(box, shape):
+    """박스가 화면 밖으로 완전히 나갔는지. 가장자리에 걸친 것은 나간 것으로 보지 않는다."""
+    x1, y1, x2, y2 = box
+    return x2 <= 0 or y2 <= 0 or x1 >= shape[1] or y1 >= shape[0]
+
+
+def cover_masks(known, predicted):
+    """놓친 사람을 가릴 자리: 마지막 위치와 예측 위치."""
+    masks = [known.last.mask]
+    if predicted is not None:
+        masks.append(shift(known.last.mask, box_center(predicted) - box_center(known.last.box)))
+    return masks
+
+
+def shrink(image):
+    """비교용 1/4 크기 화면. 4x4 픽셀을 평균 내므로 센서 노이즈도 줄어든다."""
+    size = (max(image.shape[1] // 4, 1), max(image.shape[0] // 4, 1))
+    return cv2.resize(image, size, interpolation=cv2.INTER_AREA).astype(np.int16)
+
+
+def differs(now, before, threshold, use=None):
+    """달라진 픽셀. 자동 노출로 화면 전체가 밝아지거나 어두워진 만큼(중앙값)은 뺀다."""
+    diff = now - before
+    sample = diff[::3, ::3]     # 중앙값은 일부 픽셀로도 충분하다 (라즈베리파이 부담을 줄임)
+    offset = np.median(sample.reshape(-1, 3) if use is None else sample[use[::3, ::3]], axis=0)
+    return cv2.inRange(diff, tuple(offset - threshold), tuple(offset + threshold)) == 0
+
+
+def despeckle(mask):
+    """2x2보다 작은 점 노이즈를 지운다. 짝수 크기라 anchor를 맞춰야 결과가 한 칸 밀리지 않는다."""
+    kernel = np.ones((2, 2), np.uint8)
+    return cv2.dilate(cv2.erode(mask.astype(np.uint8), kernel, anchor=(0, 0), borderValue=0),
+                      kernel, anchor=(1, 1))
+
+
+def overlap(a, b):
+    """겹친 넓이 / 둘 중 큰 넓이. 작은 조각이 큰 가림을 풀지 못하게 큰 쪽으로 나눈다."""
+    biggest = max(np.count_nonzero(a), np.count_nonzero(b))
+    return np.count_nonzero(a & b) / biggest if biggest else 0.0
+
+
+def shape_iou(a, b):
+    """두 사람의 중심을 맞춘 뒤의 Mask IoU (모양이 얼마나 비슷한지)."""
+    moved = shift(a.small, (b.center - a.center) / a.step)
+    union = np.count_nonzero(moved | b.small)
+    return np.count_nonzero(moved & b.small) / union if union else 0.0
 
 
 class GapTracker:
-    def __init__(self, max_gap=3, min_iou=0.15, max_distance=0.25):
+    def __init__(self, max_gap=3, min_iou=0.15, max_distance=0.25, same_overlap=0.5,
+                 high_conf=0.25, exit_seconds=1.5, background=None,
+                 cover_changes=False, change_diff=25, change_seconds=10.0, background_diff=25, background_changed=0.03, background_frames=5):
         self.max_gap = max_gap
         self.min_iou = min_iou
-        self.max_distance = max_distance
-        self.left = None
-        self.pending = []
+        self.max_distance = max_distance        # 화면 대각선 대비 최대 이동 거리
+        self.same_overlap = same_overlap        # 이만큼 겹치면 같은 사람
+        self.high_conf = high_conf              # 이 이상이면 무조건 가림
+        self.exit_seconds = exit_seconds        # 예측이 화면 밖일 때 이 시간이 지나면 해제
+        self.cover_changes = cover_changes      # 마지막으로 잡힌 프레임과 달라진 곳도 가릴지
+        self.change_diff = change_diff          # 마지막으로 잡힌 프레임과 이보다 다르면 "달라진 곳"
+        self.change_seconds = change_seconds    # 이 시간이 지나면 달라진 곳을 더 넓히지 않고 그대로 둔다
+        self.background = background            # 사람이 없는 방 사진 (BGR). 없으면 배경 비교를 안 함
+        self.background_diff = background_diff  # 이보다 밝기/색이 다르면 "달라진 픽셀"
+        self.background_changed = background_changed  # 달라진 픽셀이 이 비율 이하면 빈 방
+        self.background_frames = background_frames    # 연속 몇 프레임 같아야 빈 방인지
+        self.known = []
+        self.pending = deque()
+        self.failures = 0                       # 연속으로 분석하지 못한 프레임 수
+        self.shape = None
+        self._small_background = None
 
+    # ---- 바깥에서 부르는 함수 ----
     def push(self, item):
-        if self.left and item.image.shape != self.left.image.shape:
-            result = self.flush()
-            self.left = None
-            return result + self.push(item)
-        # Errors are never treated as trustworthy empty detections.
-        if item.error:
-            result = self.flush()
-            self.left = None
-            item.state = "PROTECTED"
-            return result + [item]
-        if not item.masks:
-            self.pending.append(item)
-            if len(self.pending) > self.max_gap:
-                result = self.flush()
-                self.left = None
-                return result
-            return []
+        """프레임 하나를 넣고, 이제 내보내도 되는 프레임들을 순서대로 돌려준다."""
         result = []
-        if self.pending:
-            pairs = pair_masks(self.left.masks, item.masks, self.min_iou,
-                               self.max_distance) if self.left else []
-            # Partial matches cannot safely reconstruct all people.
-            complete = (self.left is not None and len(pairs) == len(self.left.masks)
-                        == len(item.masks) and item.time > self.left.time)
-            for missing in self.pending:
-                missing.state = "PROTECTED"
-                if complete:
-                    alpha = (missing.time - self.left.time) / (item.time - self.left.time)
-                    if 0 < alpha < 1:
-                        missing.masks = []
-                        for i, j in pairs:
-                            a, b = self.left.masks[i], item.masks[j]
-                            delta = center(b) - center(a)
-                            missing.masks.append(shift(a, alpha * delta) |
-                                                 shift(b, -(1 - alpha) * delta))
-                        missing.state = "TRACKED"
-                        missing.anchors = f"{self.left.number},{item.number}"
-                result.append(missing)
-            self.pending = []
-        self.left = item
-        return result + [item]
+        if item.image is not None and item.image.shape[:2] != self.shape:
+            if self.shape is not None:
+                result = self.flush()
+                self._resize_known(item.image.shape[:2])
+            self.shape = item.image.shape[:2]
+        if item.image is not None and self.cover_changes:
+            item.small = shrink(item.image)
 
-    def flush(self):
-        result, self.pending = self.pending, []
-        for item in result:
-            item.state = "PROTECTED"
+        analyzed = item.image is not None and not item.error
+        self.failures = 0 if analyzed else self.failures + 1
+        # 분석하지 못한 화면은 가릴 자리를 알 때만, 그것도 max_gap번까지만 내보낸다.
+        hold = item.image is None or (item.error and (self.failures > self.max_gap or not self.known))
+        if hold:
+            item.state = HOLD
+
+        self.pending.append(item)
+        links, newcomers = self._link(item.people) if analyzed else ({}, [])
+        for known in list(self.known):
+            if known in links:
+                self._found(known, links[known], item)
+            else:
+                self._missed(known, item, hold)
+        for person in newcomers:
+            self._add(person, item)
+        if analyzed:
+            self._release(item)
+        while self.pending and not self.pending[0].waiting:
+            result.append(self.pending.popleft())
         return result
 
+    def flush(self):
+        """기다리던 프레임을 모두 가려서 내보낸다 (영상 끝, 크기 변경)."""
+        result = list(self.pending)
+        self.pending.clear()
+        for item in result:
+            for known, predicted in item.waiting.items():
+                item.add(self._cover(known, predicted, item), COVERED)
+            item.waiting = {}
+        return result
 
-def render(item, dilate=8):
-    if item.state == "PROTECTED":
-        return np.zeros_like(item.image)
+    # ---- 짝짓기 ----
+    def _link(self, people):
+        """기존 사람과 이번 검출을 일대일로 잇는다. (이어진 쌍, 새로 온 사람)을 돌려준다.
+
+        번호는 두 사람이 스칠 때 바뀔 수 있어서 참고만 하고, 위치와 모양을 먼저 본다.
+        """
+        n, m = len(self.known), len(people)
+        cost = np.full((n + m, n + m), 1e6)
+        cost[:n, m:] = cost[n:, :m] = 1     # 짝을 짓지 않는 비용
+        cost[n:, m:] = 0
+        for i, known in enumerate(self.known):
+            for j, person in enumerate(people):
+                value = self._cost(known, person)
+                if value is not None:
+                    cost[i, j] = value
+        pairs = [(i, j) for i, j in zip(*linear_sum_assignment(cost))
+                 if i < n and j < m and cost[i, j] < 1e6]
+        links = {self.known[i]: people[j] for i, j in pairs}
+        used = {j for _, j in pairs}
+        # 신뢰도가 낮은 검출은 기존 사람과 이어질 때만 쓴다.
+        newcomers = [p for j, p in enumerate(people) if j not in used and p.score >= self.high_conf]
+        return links, newcomers
+
+    def _cost(self, known, person):
+        """이을 수 없으면 None, 이을 수 있으면 0에 가까울수록 같은 사람."""
+        last = known.last
+        distance = np.linalg.norm(person.center - last.center)
+        if known.missed and known.predicted is not None:
+            distance = min(distance, np.linalg.norm(box_center(person.box) - box_center(known.predicted)))
+        distance /= self.max_distance * np.hypot(*person.mask.shape)
+        same_id = person.track_id is not None and person.track_id == last.track_id
+        # 오래 가리던 자리나 약한 검출은 잘못 이으면 가림이 풀리므로 더 엄격하게 본다.
+        if known.missed > self.max_gap or person.score < self.high_conf:
+            spots = [last.small]
+            if known.missed and known.predicted is not None:
+                spots.append(shift(last.small,
+                                   (box_center(known.predicted) - box_center(last.box)) / last.step))
+            if not same_id and max(overlap(s, person.small) for s in spots) < self.same_overlap:
+                return None
+            iou = shape_iou(last, person)
+        else:
+            if not same_id and distance > 1:    # 모양을 비교할 필요도 없이 멀다
+                return None
+            iou = shape_iou(last, person)
+            if not same_id and iou < self.min_iou:
+                return None
+        return min((1 - iou) + min(distance, 1), 1.9) - (0.1 if same_id else 0)
+
+    # ---- 사람별 상태 ----
+    def _found(self, known, person, item):
+        item.add([person.mask], DETECTED)
+        for waiting in self.pending:
+            if known not in waiting.waiting:
+                continue
+            predicted = waiting.waiting.pop(known)
+            span = item.time - known.time
+            alpha = (waiting.time - known.time) / span if span > 0 else -1
+            if 0 < alpha < 1:
+                delta = person.center - known.last.center
+                waiting.add([shift(known.last.mask, alpha * delta),
+                             shift(person.mask, -(1 - alpha) * delta)], TRACKED)
+                anchor = f"{known.number}-{item.number}"
+                if anchor not in waiting.anchors.split(";"):
+                    waiting.anchors = ";".join(filter(None, [waiting.anchors, anchor]))
+            else:   # 시각이 이상하면 보간하지 않고 넓게 가린다
+                waiting.add(self._cover(known, predicted, waiting) + [person.mask], COVERED)
+        known.last, known.number, known.time = person, item.number, item.time
+        known.missed, known.predicted, known.empty_count = 0, None, 0
+        known.reference, known.moved = item.small, None
+
+    def _missed(self, known, item, hold):
+        known.missed += 1
+        predicted = item.predictions.get(known.last.track_id)
+        if predicted is not None and np.isfinite(predicted).all():
+            known.predicted = np.asarray(predicted, float)
+        if known.missed <= self.max_gap:
+            if not hold:    # 유지 화면에는 마스크가 필요 없다
+                item.waiting[known] = known.predicted
+            return
+        # 돌아오지 않았다: 기다리던 프레임은 그때의 예측 위치로 가린다.
+        for waiting in self.pending:
+            if known in waiting.waiting:
+                waiting.add(self._cover(known, waiting.waiting.pop(known), waiting), COVERED)
+        if not hold:
+            item.add(self._cover(known, known.predicted, item), COVERED)
+
+    def _cover(self, known, predicted, item):
+        """돌아오지 않은 사람을 가릴 자리: 마지막 위치 + 예측 위치 (+ 달라진 곳)."""
+        masks = cover_masks(known, predicted)
+        if not self.cover_changes:
+            return masks
+        if item.time - known.time <= self.change_seconds or known.moved is None:
+            # 같은 프레임에서 함께 놓친 사람들은 기준이 같으므로 한 번만 계산한다.
+            key = id(known.reference)
+            if key not in item.moved:
+                item.moved[key] = self._moved(item.small, known.reference)
+            known.moved = item.moved[key]
+        if known.moved.any():
+            masks.append(cv2.resize(known.moved.astype(np.uint8), self.shape[::-1],
+                                    interpolation=cv2.INTER_NEAREST) > 0)
+        return masks
+
+    def _moved(self, now, reference):
+        """사람을 마지막으로 잡은 프레임과 달라진 곳.
+
+        기준을 매번 바로 앞 프레임으로 바꾸면, 움직이다 멈춘 사람은 차이가 사라져 노출된다.
+        """
+        changed = despeckle(differs(now, reference, self.change_diff))
+        # 옷 일부가 배경과 비슷해 생긴 구멍을 메운다.
+        return cv2.morphologyEx(changed, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)) > 0
+
+    def _add(self, person, item):
+        """새로 온 사람. 대기 중인 프레임에도 있었는데 놓쳤을 수 있으니 같이 가린다."""
+        for waiting in self.pending:
+            waiting.add([person.mask], DETECTED if waiting is item else TRACKED)
+        # 한 사람이 두 번 검출된 경우: 가리기는 하되 따로 기억하지는 않는다.
+        area = max(np.count_nonzero(person.small), 1)
+        if any(np.count_nonzero(person.small & k.last.small) >= 0.8 * area
+               for k in self.known if not k.missed):
+            return
+        self.known.append(Known(person, item.number, item.time, reference=item.small))
+
+    # ---- 가림 해제 ----
+    def _release(self, item):
+        lost = [k for k in self.known if k.missed > self.max_gap]
+        if not lost:
+            return
+        changed = self._changed(item)
+        if changed is not None and self.cover_changes:
+            seen = np.zeros(self.shape, np.uint8)
+            for person in item.people:
+                seen[person.mask] = 1
+            seen = cv2.dilate(self._fit(seen, changed), np.ones((5, 5), np.uint8)) > 0
+            leftover = despeckle(changed & ~seen) > 0
+        for known in lost:
+            if known.predicted is not None and outside(known.predicted, self.shape):
+                if item.time - known.time >= self.exit_seconds:
+                    self.known.remove(known)
+                continue
+            if changed is None:     # 배경 사진이 없으면 비었는지 알 수 없으므로 계속 가린다
+                continue
+            spots = [self._fit(m, changed) > 0 for m in cover_masks(known, known.predicted)]
+            empty = not any(s.any() and changed[s].mean() > self.background_changed for s in spots)
+            # 옛 자리가 비었어도 다른 곳에 빈 방과 다른 것이 있으면, 놓친 사람이 거기 있을 수 있다.
+            empty = empty and not (known.moved is not None and (known.moved & leftover).any())
+            known.empty_count = known.empty_count + 1 if empty else 0
+            if known.empty_count >= self.background_frames:
+                self.known.remove(known)
+
+    def _changed(self, item):
+        """빈 방 사진과 달라진 자리 (1/4 크기 bool). 배경 사진이 없으면 None."""
+        if self.background is None:
+            return None
+        if item.small is None:
+            item.small = shrink(item.image)
+        if self._small_background is None or self._small_background.shape != item.small.shape:
+            self._small_background = cv2.resize(self.background, item.small.shape[1::-1],
+                                                interpolation=cv2.INTER_AREA).astype(np.int16)
+        covered = np.zeros(self.shape, np.uint8)
+        for mask in item.masks:
+            covered[mask] = 1
+        rest = self._fit(covered, item.small) == 0
+        return differs(item.small, self._small_background, self.background_diff,
+                       rest if rest.mean() > 0.2 else None)
+
+    @staticmethod
+    def _fit(mask, small):
+        """원본 크기 마스크를 비교용 크기로 줄인다."""
+        return cv2.resize(mask.astype(np.uint8), small.shape[1::-1], interpolation=cv2.INTER_NEAREST)
+
+    def _resize_known(self, shape):
+        ratio = np.array([shape[1] / self.shape[1], shape[0] / self.shape[0]] * 2)
+        for known in self.known:
+            mask = cv2.resize(known.last.mask.astype(np.uint8), (shape[1], shape[0]),
+                              interpolation=cv2.INTER_NEAREST) > 0
+            known.last = Person(mask, known.last.box * ratio, known.last.score, known.last.track_id)
+            if known.predicted is not None:
+                known.predicted = known.predicted * ratio
+            if known.reference is not None:
+                known.reference = cv2.resize(known.reference, (max(shape[1] // 4, 1), max(shape[0] // 4, 1)))
+            known.moved = None
+
+
+def render(item, dilate=8, last_view=None, blank_shape=(480, 640, 3)):
+    """내보낼 화면을 만든다. HOLD면 last_view(마지막으로 가린 화면), 그것도 없으면 검은 화면."""
+    if item.state == HOLD:
+        if last_view is not None:
+            return last_view.copy()
+        return np.zeros(blank_shape if item.image is None else item.image.shape, np.uint8)
     union = np.zeros(item.image.shape[:2], np.uint8)
     for mask in item.masks:
-        union[mask > 0] = 255
-    if dilate:
-        k = 2 * dilate + 1
-        union = cv2.dilate(union, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        cv2.bitwise_or(union, mask.view(np.uint8), dst=union)
     out = item.image.copy()
-    out[union > 0] = (40, 40, 40)
+    x, y, w, h = cv2.boundingRect(union)
+    if w and h:     # 가릴 곳이 들어 있는 네모 안에서만 넓히고 칠한다
+        area = np.s_[max(y - dilate, 0):y + h + dilate, max(x - dilate, 0):x + w + dilate]
+        spot = union[area]
+        if dilate:
+            k = 2 * dilate + 1
+            spot = cv2.dilate(spot, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        out[area] = cv2.copyTo(np.full_like(out[area], FILL), spot, out[area].copy())
     return out
