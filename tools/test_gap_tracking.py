@@ -108,25 +108,61 @@ class LongMiss(unittest.TestCase):
         for f in out[1:]:
             self.assertTrue(hidden(f, 10) and hidden(f, 10 + 5 * f.number))
 
-    def test_cover_survives_after_id_is_deleted(self):
-        out = push_all(GapTracker(), [frame(1, person(10, track_id=7))] + [frame(n) for n in range(2, 100)])
-        self.assertTrue(hidden(out[-1], 10))
-
-    def test_released_after_prediction_leaves_screen(self):
+    def test_released_at_once_when_prediction_leaves_screen(self):
         gone = {7: np.array([-30., 20, -20, 40])}
         out = push_all(GapTracker(), [frame(1, person(0, track_id=7))]
-                       + [frame(n, predictions=gone) for n in range(2, 20)])
-        # 프레임 간격 0.1초: 1.5초가 지난 16번까지 가리고 다음부터 푼다
-        self.assertEqual([f.number for f in out if f.state == DETECTED], [1, 17, 18, 19])
+                       + [frame(n, predictions=gone) for n in range(2, 10)])
+        # 2~4번은 보간하려고 기다린 프레임이라 가리고, 5번부터 바로 푼다
+        self.assertEqual([f.number for f in out if f.state == DETECTED], [1, 5, 6, 7, 8, 9])
 
-    def test_prediction_on_the_edge_is_not_an_exit(self):
-        edge = {7: np.array([-5., 20, 5, 40])}
-        out = push_all(GapTracker(), [frame(1, person(0, track_id=7))]
-                       + [frame(n, predictions=edge) for n in range(2, 60)])
-        self.assertTrue(hidden(out[-1], 0))
+    def test_unclear_case_is_released_after_time_limit(self):
+        """예측이 가장자리에 걸친 채 멈춰도(천천히 나간 사람) 가림이 끝없이 남지 않는다."""
+        for box in ([-5., 20, 5, 40], [10., 20, 20, 40]):
+            out = push_all(GapTracker(max_cover=1.5), [frame(1, person(0, track_id=7))]
+                           + [frame(n, predictions={7: np.array(box)} if n < 10 else {}) for n in range(2, 25)])
+            # 프레임 간격 0.1초
+            self.assertEqual([f.number for f in out if f.state == DETECTED], [1] + list(range(16, 25)))
+
+    def test_same_id_removes_old_cover_in_the_same_frame(self):
+        tracker = GapTracker()
+        push_all(tracker, [frame(1, person(10, track_id=7))] + [frame(n) for n in range(2, 8)])
+        out = tracker.push(frame(8, person(60, track_id=7)))[-1]
+        self.assertTrue(hidden(out, 60))
+        self.assertFalse(hidden(out, 10))
+
+    def test_same_id_on_another_memory_removes_duplicate(self):
+        """겹쳤다 떨어지며 같은 사람을 두 번 기억한 경우: 번호가 돌아온 프레임에서 옛 가림을 지운다."""
+        tracker = GapTracker()
+        items = [frame(1, person(10, track_id=2))] + [frame(n) for n in range(2, 6)]
+        items += [frame(6, person(18, track_id=10)), frame(7, person(19, track_id=2))]
+        out = push_all(tracker, items)[-1]
+        self.assertEqual(len(tracker.known), 1)
+        self.assertTrue(hidden(out, 19))
+        self.assertEqual(out.state, DETECTED)
+
+    def test_double_detection_is_not_remembered_as_another_person(self):
+        """한 사람의 일부, 한 사람을 더 크게 잡은 것, 두 사람을 한 덩어리로 잡은 것."""
+        for extra in (person(10, h=12), person(9, w=12), person(10, w=20)):
+            tracker = GapTracker()
+            both = [person(10), person(20)]
+            out = push_all(tracker, [frame(1, *both), frame(2, *both, extra)])
+            self.assertEqual(len(tracker.known), 2)
+            self.assertTrue((render(out[-1], 0)[extra.mask] == 40).all())   # 그래도 가리기는 한다
+            self.assertEqual(tracker.push(frame(3, *both))[-1].state, DETECTED)
+
+    def test_zero_means_no_time_limit(self):
+        out = push_all(GapTracker(max_cover=0), [frame(1, person(10, track_id=7))]
+                       + [frame(n) for n in range(2, 100)])
+        self.assertTrue(hidden(out[-1], 10))
+
+    def test_time_without_camera_does_not_count(self):
+        out = push_all(GapTracker(), [frame(1, person(10))] + [frame(n, camera=False) for n in range(2, 60)]
+                       + [frame(n) for n in range(60, 90)])
+        self.assertTrue(hidden([f for f in out if f.number == 60][0], 10))
+        self.assertFalse(hidden(out[-1], 10))
 
     def test_background_keeps_person_and_releases_empty_room(self):
-        tracker = GapTracker(background=room())
+        tracker = GapTracker(background=room(), max_cover=0)
         out = push_all(tracker, [frame(1, person(10), at=[10])] + [frame(n, at=[10]) for n in range(2, 40)])
         self.assertTrue(hidden(out[-1], 10))        # 놓쳤지만 아직 서 있다
         out = push_all(tracker, [frame(n) for n in range(40, 50)])
@@ -145,7 +181,7 @@ class MovedWhileMissing(unittest.TestCase):
     """cover_changes 옵션: 마지막으로 잡힌 프레임과 달라진 곳을 가린다. (사람 자리는 at으로만 표시)"""
 
     def test_sudden_move_is_covered_without_prediction_or_photo(self):
-        out = push_all(GapTracker(cover_changes=True), [frame(1, person(12), at=[12])]
+        out = push_all(GapTracker(cover_changes=True, max_cover=0), [frame(1, person(12), at=[12])]
                        + [frame(n, at=[12 + 12 * (n - 1)]) for n in range(2, 7)])
         for f in out[1:]:
             self.assertEqual(f.state, COVERED)
@@ -153,19 +189,19 @@ class MovedWhileMissing(unittest.TestCase):
 
     def test_person_who_moves_then_stops_stays_covered(self):
         """기준을 바로 앞 프레임으로 바꾸면 실패하는 경우."""
-        out = push_all(GapTracker(cover_changes=True), [frame(1, person(12), at=[12])] + [frame(n, at=[60]) for n in range(2, 60)])
+        out = push_all(GapTracker(cover_changes=True, max_cover=0), [frame(1, person(12), at=[12])] + [frame(n, at=[60]) for n in range(2, 60)])
         self.assertTrue(hidden(out[-1], 60))
 
     def test_photo_does_not_release_while_person_is_elsewhere(self):
         """옛 자리가 비었다고 바로 풀면 안 된다."""
-        tracker = GapTracker(background=room(), cover_changes=True)
+        tracker = GapTracker(background=room(), cover_changes=True, max_cover=0)
         out = push_all(tracker, [frame(1, person(12), at=[12])] + [frame(n, at=[60]) for n in range(2, 60)])
         self.assertTrue(hidden(out[-1], 60))
         out = push_all(tracker, [frame(n) for n in range(60, 70)])
         self.assertEqual(out[-1].state, DETECTED)
 
     def test_photo_release_ignores_place_of_detected_person(self):
-        tracker = GapTracker(background=room(), cover_changes=True)
+        tracker = GapTracker(background=room(), cover_changes=True, max_cover=0)
         items = [frame(1, person(12), person(80), at=[12, 80])]
         items += [frame(n, person(60), at=[60]) for n in range(2, 30)]
         self.assertFalse(hidden(push_all(tracker, items)[-1], 12))
@@ -174,16 +210,13 @@ class MovedWhileMissing(unittest.TestCase):
         items = [frame(1, person(12), at=[12])] + [frame(n, at=[12]) for n in range(2, 8)]
         for item in items[1:]:
             item.image = item.image - 40
-        out = push_all(GapTracker(cover_changes=True), items)[-1]
+        out = push_all(GapTracker(cover_changes=True, max_cover=0), items)[-1]
         self.assertTrue(hidden(out, 12))
         self.assertFalse(hidden(out, 60))
 
-    def test_area_stops_growing_after_time_limit(self):
-        items = [frame(1, person(12), at=[12])] + [frame(n, at=[40]) for n in range(2, 120)]
-        items += [frame(n, at=[40, 80]) for n in range(120, 130)]     # 10초가 지난 뒤 생긴 변화
-        out = push_all(GapTracker(cover_changes=True), items)[-1]
-        self.assertTrue(hidden(out, 40))
-        self.assertFalse(hidden(out, 80))
+    def test_changed_area_is_removed_after_time_limit(self):
+        items = [frame(1, person(12), at=[12])] + [frame(n, at=[60]) for n in range(2, 25)]
+        self.assertFalse(hidden(push_all(GapTracker(cover_changes=True), items)[-1], 60))
 
     def test_off_by_default_and_costs_nothing(self):
         items = [frame(1, person(12), at=[12])] + [frame(n, at=[60]) for n in range(2, 8)]
