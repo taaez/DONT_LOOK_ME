@@ -130,6 +130,26 @@ class LongMiss(unittest.TestCase):
         self.assertTrue(hidden(out, 60))
         self.assertFalse(hidden(out, 10))
 
+    def test_same_id_on_another_memory_removes_duplicate(self):
+        """겹쳤다 떨어지며 같은 사람을 두 번 기억한 경우: 번호가 돌아온 프레임에서 옛 가림을 지운다."""
+        tracker = GapTracker()
+        items = [frame(1, person(10, track_id=2))] + [frame(n) for n in range(2, 6)]
+        items += [frame(6, person(18, track_id=10)), frame(7, person(19, track_id=2))]
+        out = push_all(tracker, items)[-1]
+        self.assertEqual(len(tracker.known), 1)
+        self.assertTrue(hidden(out, 19))
+        self.assertEqual(out.state, DETECTED)
+
+    def test_double_detection_is_not_remembered_as_another_person(self):
+        """한 사람의 일부, 한 사람을 더 크게 잡은 것, 두 사람을 한 덩어리로 잡은 것."""
+        for extra in (person(10, h=12), person(9, w=12), person(10, w=20)):
+            tracker = GapTracker()
+            both = [person(10), person(20)]
+            out = push_all(tracker, [frame(1, *both), frame(2, *both, extra)])
+            self.assertEqual(len(tracker.known), 2)
+            self.assertTrue((render(out[-1], 0)[extra.mask] == 40).all())   # 그래도 가리기는 한다
+            self.assertEqual(tracker.push(frame(3, *both))[-1].state, DETECTED)
+
     def test_zero_means_no_time_limit(self):
         out = push_all(GapTracker(max_cover=0), [frame(1, person(10, track_id=7))]
                        + [frame(n) for n in range(2, 100)])

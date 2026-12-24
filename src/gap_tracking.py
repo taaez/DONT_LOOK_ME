@@ -191,9 +191,15 @@ class GapTracker:
 
         self.pending.append(item)
         links, newcomers = self._link(item.people) if analyzed else ({}, [])
+        for known, person in links.items():
+            self._found(known, person, item)
         for known in list(self.known):
             if known in links:
-                self._found(known, links[known], item)
+                continue
+            person = self._same_id(known, item)
+            if person is not None:
+                self._found(known, person, item)    # 기다리던 프레임은 보간하고
+                self.known.remove(known)            # 옛 가림은 이번 프레임부터 지운다
             else:
                 self._missed(known, item, hold, analyzed)
         for person in newcomers:
@@ -284,6 +290,18 @@ class GapTracker:
         known.missed, known.predicted, known.empty_count = 0, None, 0
         known.reference, known.moved = item.small, None
 
+    @staticmethod
+    def _same_id(known, item):
+        """놓친 사람의 번호가 다른 기억과 이어진 검출에 붙어 있으면 그 검출.
+
+        같은 사람을 두 번 기억한 경우다. 두 사람의 번호가 뒤바뀐 경우와 구분하려고 자리가 겹칠 때만 인정한다.
+        """
+        for person in item.people:
+            if (person.track_id is not None and person.track_id == known.last.track_id
+                    and (person.small & known.last.small).any()):
+                return person
+        return None
+
     def _missed(self, known, item, hold, analyzed):
         known.missed += 1
         predicted = item.predictions.get(known.last.track_id)
@@ -340,10 +358,18 @@ class GapTracker:
         """새로 온 사람. 대기 중인 프레임에도 있었는데 놓쳤을 수 있으니 같이 가린다."""
         for waiting in self.pending:
             waiting.add([person.mask], DETECTED if waiting is item else TRACKED)
-        # 한 사람이 두 번 검출된 경우: 가리기는 하되 따로 기억하지는 않는다.
-        area = max(np.count_nonzero(person.small), 1)
-        if any(np.count_nonzero(person.small & k.last.small) >= 0.8 * area
-               for k in self.known if not k.missed):
+        # 한 사람이 두 번 검출된 경우: 가리기는 하되 따로 기억하지는 않는다. 기억하면 곧 놓친 사람이 되어 잔상이 남는다.
+        # 두 사람을 한 덩어리로 잡은 검출도 있으므로, 지금 보이는 사람들을 모두 합친 자리와도 비교한다.
+        area = np.count_nonzero(person.small)
+        together = np.zeros_like(person.small)
+        for known in self.known:
+            if known.missed:
+                continue
+            both = np.count_nonzero(person.small & known.last.small)
+            if both >= 0.8 * max(min(area, np.count_nonzero(known.last.small)), 1):
+                return
+            together |= known.last.small
+        if np.count_nonzero(person.small & together) >= 0.8 * max(area, 1):
             return
         self.known.append(Known(person, item.number, item.time, since=item.time, reference=item.small))
 
