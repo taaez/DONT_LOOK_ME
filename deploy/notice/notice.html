@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<!-- 안내 화면 원본. 고친 뒤 1280x720으로 캡처해 operation.png, maintenance.png를 다시 만든다.
+     notice.html#operation, notice.html#maintenance. 아래쪽 진행 막대는 dlm_notice.py가 그린다. -->
+<html lang="ko"><head><meta charset="utf-8"><title>DONT LOOK ME 안내 화면</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:1280px;height:720px;overflow:hidden;font-family:"Malgun Gothic","Noto Sans KR",sans-serif;color:#fff;word-break:keep-all}
+.s{display:none;width:1280px;height:720px;padding:0 110px;align-items:center;gap:90px}
+.s:target{display:flex}
+#operation{background:#0b2a2c;--a:#4fe0c0}
+#maintenance{background:#33220a;--a:#ffb938}
+svg{width:330px;height:330px;flex:none;margin-top:-60px}
+.t{margin-top:-60px}
+.b{font-size:32px;font-weight:700;color:var(--a)}
+h1{font-size:132px;line-height:1.25;font-weight:800;letter-spacing:-4px;white-space:nowrap}
+p{font-size:40px;line-height:1.5}
+</style></head><body>
+<section class="s" id="operation">
+<svg viewBox="0 0 200 200" fill="none" stroke="#4fe0c0" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+<path d="M10 50V10H50M150 10H190V50M190 150V190H150M50 190H10V150"/>
+<g fill="#8b9a9b" stroke="none"><circle cx="100" cy="68" r="28"/><path d="M44 166c0-36 22-58 56-58s56 22 56 58z"/></g></svg>
+<div class="t"><div class="b">랜선 연결 안 됨</div><h1>운영모드</h1><p>마스킹을 켜는 중입니다.<br>곧 사람을 가린 영상이 나옵니다.</p></div>
+</section>
+<section class="s" id="maintenance">
+<svg viewBox="0 0 200 200" fill="none" stroke="#ffb938" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+<path d="M45 20H155V120H130V145H70V120H45Z"/><path d="M68 20V52M89 20V52M111 20V52M132 20V52"/><path d="M100 145V190"/></svg>
+<div class="t"><div class="b">랜선 연결됨</div><h1>정비모드</h1><p>마스킹을 끕니다.<br>잠시 후 바탕화면이 나옵니다.</p></div>
+</section>
+</body></html>
