@@ -31,7 +31,10 @@ CONF
 fi
 
 install -m 755 dlm-mode.sh /usr/local/bin/dlm-mode.sh
-install -m 644 dontlookme.service dlm-mode.service /etc/systemd/system/
+install -d /usr/local/lib/dlm/notice
+install -m 644 dlm_notice.py /usr/local/lib/dlm/
+install -m 644 notice/operation.png notice/maintenance.png /usr/local/lib/dlm/notice/
+install -m 644 dontlookme.service dlm-mode.service dlm-notice@.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable dlm-mode.service
 systemctl restart dlm-mode.service
