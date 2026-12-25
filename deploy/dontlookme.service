@@ -1,0 +1,21 @@
+# 운영모드에서 도는 마스킹 프로그램. 부팅 자동 시작(enable)은 하지 않는다. dlm-mode가 켜고 끈다.
+[Unit]
+Description=DONT LOOK ME person masking
+# 부팅 직후 화면이 준비되기 전에는 실패할 수 있으므로 횟수 제한 없이 다시 시도한다.
+StartLimitIntervalSec=0
+
+[Service]
+User=dontlookme
+WorkingDirectory=/home/dontlookme/DONT_LOOK_ME
+Environment=DISPLAY=:0
+Environment=PYTHONUNBUFFERED=1
+# 정비 중 손으로 켠 프로그램이 카메라를 잡고 있으면 먼저 끝낸다.
+ExecStartPre=-/usr/bin/pkill -f src/person_mask.py
+ExecStartPre=/usr/bin/sleep 1
+# --single 필수: 빼면 분할 화면이 되어 원본 영상이 디스플레이에 나온다.
+# --stream, --save, --log는 운영모드에서 쓰지 않는다.
+# 화면 출력, 모델, 원본 보관 옵션은 /etc/default/dontlookme에서 바꾼다.
+EnvironmentFile=/etc/default/dontlookme
+ExecStart=/home/dontlookme/DONT_LOOK_ME/.venv/bin/python src/person_mask.py --source picamera --single $DLM_OUTPUT $DLM_MODEL $DLM_VAULT
+Restart=always
+RestartSec=2
