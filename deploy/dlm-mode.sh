@@ -3,6 +3,7 @@
 # 상태가 바뀔 때만 동작하므로, 정비모드에서 손으로 켠 서비스는 끄지 않는다.
 CARRIER=${DLM_CARRIER:-/sys/class/net/eth0/carrier}
 SERVICE=dontlookme.service
+PANEL=dlm-panel.service
 SETTLE=${DLM_SETTLE:-2}   # 이 시간(초) 동안 상태가 같아야 전환한다 (접촉 불량 대비)
 
 # 읽을 수 없으면 랜선이 없는 것으로 본다 (운영모드가 기본)
@@ -22,11 +23,13 @@ while true; do
         sleep "$SETTLE"
         if [ "$(cable)" = "$now" ]; then
             if [ "$now" = 1 ]; then
-                echo "정비모드: 마스킹 정지"
-                notice maintenance operation
+                echo "정비모드: 마스킹 정지 및 제어패널 시작"
+                systemctl stop --no-block dlm-notice@operation.service 2>/dev/null
                 systemctl stop "$SERVICE" && prev=$now
+                systemctl start --no-block "$PANEL" 2>/dev/null || notice maintenance operation
             else
-                echo "운영모드: 마스킹 시작"
+                echo "운영모드: 제어패널 종료 및 마스킹 시작"
+                systemctl stop --no-block "$PANEL" 2>/dev/null
                 notice operation maintenance
                 systemctl start "$SERVICE" && prev=$now
             fi

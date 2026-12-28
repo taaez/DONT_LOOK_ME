@@ -1,0 +1,99 @@
+"""src/mask_style.py 설정 입출력 및 마스킹 표현 모드(solid / mosaic) 단위 테스트."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+
+from mask_style import (  # noqa: E402
+    DEFAULT_CONFIG,
+    OUTLINE_BGR,
+    apply_mask,
+    load_mask_config,
+    normalize_config,
+    save_mask_config,
+)
+
+
+class MaskStyleTest(unittest.TestCase):
+    def test_config_roundtrip_and_clamping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "mask_config.json"
+            # 파일 없을 때는 기본값 반환
+            self.assertEqual(load_mask_config(cfg_path), DEFAULT_CONFIG)
+
+            saved = save_mask_config(
+                {
+                    "mode": "mosaic",
+                    "color": [10, 20, 300],
+                    "outline": True,
+                    "mosaic_block": 100,
+                    "conf": 0.01,
+                    "dilate": -5,
+                },
+                cfg_path,
+            )
+            self.assertEqual(saved, cfg_path)
+            loaded = load_mask_config(cfg_path)
+            self.assertEqual(loaded["mode"], "mosaic")
+            self.assertEqual(loaded["color"], [10, 20, 255])
+            self.assertTrue(loaded["outline"])
+            self.assertEqual(loaded["mosaic_block"], 48)
+            self.assertEqual(loaded["conf"], 0.10)
+            self.assertEqual(loaded["dilate"], 0)
+
+    def test_corrupt_config_falls_back_to_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "broken.json"
+            cfg_path.write_text("{not valid json", encoding="utf-8")
+            self.assertEqual(load_mask_config(cfg_path), DEFAULT_CONFIG)
+            self.assertEqual(normalize_config({"mode": "invalid"})["mode"], "solid")
+
+    def test_solid_mask_preserves_background_and_draws_outline(self):
+        frame = np.full((100, 100, 3), 200, dtype=np.uint8)
+        union = np.zeros((100, 100), dtype=np.uint8)
+        union[20:60, 30:70] = 255
+
+        out = apply_mask(frame, union, mode="solid", color=(10, 20, 30), outline=False)
+        self.assertTrue(np.all(out[25:55, 35:65] == (10, 20, 30)))
+        self.assertTrue(np.all(out[0:15, 0:15] == 200))
+
+        out_outline = apply_mask(frame, union, mode="solid", color=(10, 20, 30), outline=True)
+        # 내부는 단색, 경계에는 OUTLINE_BGR이 찍혀야 한다
+        self.assertTrue(np.all(out_outline[35:45, 45:55] == (10, 20, 30)))
+        border_pixels = out_outline[20, 30:70]
+        self.assertTrue(np.any(np.all(border_pixels == OUTLINE_BGR, axis=1)))
+
+    def test_mosaic_mask_pixelates_only_masked_region(self):
+        # 픽셀마다 다른 값의 패턴 이미지 생성
+        yy, xx = np.mgrid[0:120, 0:120]
+        frame = np.stack([(xx * 2) % 256, (yy * 2) % 256, ((xx + yy) * 3) % 256], axis=-1).astype(np.uint8)
+        union = np.zeros((120, 120), dtype=np.uint8)
+        union[20:100, 20:100] = 255
+
+        out = apply_mask(frame, union, mode="mosaic", mosaic_block=20)
+        # 배경은 원본과 완전히 동일
+        self.assertTrue(np.array_equal(out[:15, :15], frame[:15, :15]))
+        # 마스크 내부는 원본과 달라지고, 블록 단위 픽셀화로 고유 색상 수가 크게 줄어든다
+        self.assertFalse(np.array_equal(out[30:90, 30:90], frame[30:90, 30:90]))
+        orig_unique = len(np.unique(frame[20:100, 20:100].reshape(-1, 3), axis=0))
+        mosaic_unique = len(np.unique(out[20:100, 20:100].reshape(-1, 3), axis=0))
+        self.assertLess(mosaic_unique, orig_unique // 10)
+
+    def test_none_or_empty_mask_returns_unchanged_copy(self):
+        frame = np.full((40, 40, 3), 123, dtype=np.uint8)
+        out_none = apply_mask(frame, None, mode="mosaic")
+        self.assertTrue(np.array_equal(out_none, frame))
+        self.assertIsNot(out_none, frame)
+
+        empty = np.zeros((40, 40), dtype=np.uint8)
+        out_empty = apply_mask(frame, empty, mode="solid")
+        self.assertTrue(np.array_equal(out_empty, frame))
+
+
+if __name__ == "__main__":
+    unittest.main()

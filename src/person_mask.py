@@ -33,6 +33,7 @@ import numpy as np
 from ultralytics import YOLO
 
 from camera import now_ns, open_source
+from mask_style import VALID_MODES, apply_mask, load_mask_config
 from sysmon import SysMonitor
 
 DEFAULT_WEIGHTS = Path(__file__).resolve().parent.parent / "weights" / "yolov8n-seg.pt"
@@ -79,12 +80,26 @@ def person_union_mask(shape, result, dilate_px: int):
     return union
 
 
-def mask_people(frame: np.ndarray, result, color: tuple, dilate_px: int):
-    """frame에서 사람 영역을 color로 채운 새 프레임과, 사용한 마스크(없으면 None)를 반환한다."""
-    out = frame.copy()
+def mask_people(
+    frame: np.ndarray,
+    result,
+    color: tuple,
+    dilate_px: int,
+    *,
+    mode: str = "solid",
+    outline: bool = False,
+    mosaic_block: int = 22,
+):
+    """frame에서 사람 영역에 선택한 마스킹 모드를 적용한 새 프레임과 마스크(없으면 None)를 반환한다."""
     union = person_union_mask(frame.shape, result, dilate_px)
-    if union is not None:
-        out[union > 0] = color
+    out = apply_mask(
+        frame,
+        union,
+        mode=mode,
+        color=color,
+        outline=outline,
+        mosaic_block=mosaic_block,
+    )
     return out, union
 
 
@@ -113,10 +128,18 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--weights", default=str(DEFAULT_WEIGHTS),
                    help=".pt / ncnn 모델 폴더 / .onnx")
     p.add_argument("--imgsz", type=int, default=640, help="라즈베리파이는 320~416 권장")
-    p.add_argument("--conf", type=float, default=0.25,
-                   help="낮출수록 놓치는 사람이 줄고 오검출이 늘어난다 (가림 용도라 낮게 시작)")
-    p.add_argument("--dilate", type=int, default=8, help="마스크 경계 확장 픽셀")
-    p.add_argument("--color", default="40,40,40", help="가림 색 B,G,R")
+    p.add_argument("--conf", type=float, default=None,
+                   help="낮출수록 놓치는 사람이 줄고 오검출이 늘어난다 (기본: 설정 파일 또는 0.25)")
+    p.add_argument("--dilate", type=int, default=None, help="마스크 경계 확장 픽셀 (기본: 설정 파일 또는 8)")
+    p.add_argument("--color", default=None, help="가림 색 B,G,R (기본: 설정 파일 또는 40,40,40)")
+    p.add_argument("--mask-config", default=None,
+                   help="정비모드 제어패널 설정 JSON 경로 (기본: DLM_MASK_CONFIG 또는 기본 경로)")
+    p.add_argument("--mask-mode", choices=VALID_MODES, default=None,
+                   help="마스킹 표현 모드: solid(불투명 채우기) / mosaic(모자이크)")
+    p.add_argument("--mosaic-block", type=int, default=None,
+                   help="모자이크 블록 크기(픽셀, 8~48)")
+    p.add_argument("--mask-outline", action="store_true", default=None,
+                   help="불투명 채우기 시 사람 외곽선 강조 표시")
     p.add_argument("--device", default=None, help="cpu, 0 등 (기본: 자동)")
     p.add_argument("--width", type=int, default=640, help="카메라 입력 가로")
     p.add_argument("--height", type=int, default=480, help="카메라 입력 세로")
@@ -155,7 +178,18 @@ def main() -> None:
         export_model(args)
         return
 
-    color = tuple(int(c) for c in args.color.split(","))
+    cfg = load_mask_config(args.mask_config)
+    mask_mode = args.mask_mode if args.mask_mode is not None else cfg["mode"]
+    mosaic_block = args.mosaic_block if args.mosaic_block is not None else cfg["mosaic_block"]
+    mask_outline = args.mask_outline if args.mask_outline is not None else cfg["outline"]
+    conf = args.conf if args.conf is not None else cfg["conf"]
+    dilate = args.dilate if args.dilate is not None else cfg["dilate"]
+    if args.color is not None:
+        color = tuple(int(c) for c in args.color.split(","))
+    else:
+        color = tuple(int(c) for c in cfg["color"])
+    print(f"마스킹 설정: mode={mask_mode}, conf={conf}, dilate={dilate}, "
+          f"color={color}, outline={mask_outline}, mosaic_block={mosaic_block}")
     model = YOLO(args.weights, task="segment")
     # 첫 추론은 모델 준비 때문에 수백 ms 걸린다. 카메라 시작 전에 미리 한 번 돌려 둔다.
     try:
@@ -171,10 +205,18 @@ def main() -> None:
         info = {"status": "ok"}
         try:
             t0 = time.perf_counter()
-            res = model.predict(frame, imgsz=args.imgsz, conf=args.conf, classes=[PERSON_CLASS],
+            res = model.predict(frame, imgsz=args.imgsz, conf=conf, classes=[PERSON_CLASS],
                                 device=args.device, verbose=False)[0]
             t1 = time.perf_counter()
-            out, union = mask_people(frame, res, color, args.dilate)
+            out, union = mask_people(
+                frame,
+                res,
+                color,
+                dilate,
+                mode=mask_mode,
+                outline=mask_outline,
+                mosaic_block=mosaic_block,
+            )
             t2 = time.perf_counter()
             speed = getattr(res, "speed", None) or {}
             confs = res.boxes.conf.tolist() if res.boxes is not None else []
