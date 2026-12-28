@@ -1,0 +1,10 @@
+[Unit]
+Description=DONT LOOK ME mode switch (LAN cable: maintenance / no cable: operation)
+
+[Service]
+ExecStart=/usr/local/bin/dlm-mode.sh
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
