@@ -30,6 +30,14 @@ DLM_OUTPUT="--no-show"
 DLM_MODEL="--width 640 --height 360 --imgsz 224 384 --weights $MODEL"
 CONF
 fi
+# 원본 보관 줄이 없으면 꺼진 상태로 추가한다. 켜는 방법: docs/원본보관_설정.md
+if ! grep -q '^DLM_VAULT=' /etc/default/dontlookme; then
+    cat >> /etc/default/dontlookme <<'CONF'
+# 원본 보관: 열쇠(~/vault_keys.txt), age, /mnt/dlm 준비 후 아래 줄의 #을 지우고 빈 줄을 지운다
+# DLM_VAULT="--vault /home/dontlookme/vault --vault-tmp /mnt/dlm/raw"
+DLM_VAULT=""
+CONF
+fi
 
 install -d -o dontlookme -g dontlookme /var/lib/dontlookme
 install -m 755 dlm-mode.sh /usr/local/bin/dlm-mode.sh

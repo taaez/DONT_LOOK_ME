@@ -2,12 +2,16 @@
 
 - 이 장치에는 잠그는 열쇠(공개키)만 둔다. 저장된 파일은 이 장치에서도 열 수 없다.
 - 잠기지 않은 원본은 메모리(tmpfs)에만 잠깐 있고 SD카드에는 잠근 파일만 쓴다.
-- 보관 시간이 지난 파일은 자동으로 지운다. 시계를 믿을 수 없으면 시간 기준 삭제를 멈춘다.
+- 보관 시간은 "촬영한 시간"으로 센다. 장치가 꺼져 있던 시간은 세지 않는다.
+  Pi는 인터넷이 없어 시계가 맞지 않고, 꺼져 있는 동안 멈춘다. 그래서 실제 시계 대신
+  파일 이름에 그 파일까지 촬영한 누적 시간(_r초)을 적고, 그 뒤로 24시간을 더 찍으면 지운다.
+  파일 이름 앞부분의 날짜와 시각은 사람이 찾기 위한 표시일 뿐 삭제에는 쓰지 않는다.
 - 영상 만들기와 잠그기는 다른 스레드에서 한다. SD카드가 느려져도 프레임을 계속 받고,
   아직 못 잠근 1분짜리 파일은 메모리에서 기다린다.
 - 저장이 실패해도 가림과 화면 출력은 계속된다. 상태는 status()로 알려 준다.
 """
 import queue
+import re
 import shutil
 import subprocess
 import threading
@@ -19,6 +23,13 @@ import cv2
 
 NAME_FORMAT = "%Y%m%d_%H%M%S"
 SUFFIX = ".mp4.age"
+RECORDED = re.compile(r"_r(\d+)(?:_\d+)?\.mp4\.age$")
+
+
+def recorded_at(path: Path) -> int:
+    """파일이 끝날 때까지 촬영한 누적 시간(초). 이름에 없으면(예전 형식) 0 = 가장 오래된 것으로 본다."""
+    m = RECORDED.search(path.name)
+    return int(m.group(1)) if m else 0
 
 
 def file_time(path: Path):
@@ -60,9 +71,9 @@ class RawVault:
         self.last_ok = time.monotonic()
         self.failed = False
         self.saved = 0           # 이번 실행에서 잠가 저장한 파일 수
-        # 시계 점검: 실제 시각과 부팅 후 경과 시간이 함께 흐르는지 본다
-        self.clock_base = time.time() - time.monotonic()
-        self.no_delete_until = 0.0
+        # 촬영 시간 시계: 지난번까지 촬영한 누적 시간 + 이번 실행에서 흐른 시간
+        self.recorded_base = 0
+        self.run_start = time.monotonic()
         self.problem = check_keys(self.keys)
         if self.problem:
             print(f"[보관] 원본을 저장하지 않음: {self.problem}")
@@ -116,13 +127,12 @@ class RawVault:
             self.problem = f"폴더를 준비할 수 없음: {e}"
             print(f"[보관] 원본을 저장하지 않음: {self.problem}")
             return
-        times = [t for t in map(file_time, self.folder.glob("*" + SUFFIX)) if t]
-        if times and time.time() < max(times) - 60:
-            self._distrust_clock("시계가 마지막 저장 시각보다 과거임")
+        self.recorded_base = max(map(recorded_at, self.folder.glob("*" + SUFFIX)), default=0)
+        self.run_start = time.monotonic()
 
-    def _distrust_clock(self, why: str) -> None:
-        self.no_delete_until = time.monotonic() + self.keep_s
-        print(f"[보관] {why}. 시간 기준 삭제를 {self.keep_s / 3600:g}시간 멈춤")
+    def recorded(self) -> int:
+        """지금까지 촬영한 누적 시간(초). 프로그램이 켜져 있는 동안만 흐른다."""
+        return self.recorded_base + int(time.monotonic() - self.run_start)
 
     def _run(self) -> None:
         while True:
@@ -174,7 +184,7 @@ class RawVault:
             return
         self.writer.release()
         self.writer = None
-        self.todo.put(self.part)
+        self.todo.put((self.part, self.recorded()))
         self.part = None
         # SD카드가 오래 막히면 메모리가 차기 전에 가장 오래 기다린 파일부터 버린다
         while shutil.disk_usage(self.tmp).free < self.tmp_reserve:
@@ -182,15 +192,16 @@ class RawVault:
                 old = self.todo.get_nowait()
             except queue.Empty:
                 break
-            old.unlink(missing_ok=True)
+            old[0].unlink(missing_ok=True)
             self.lost += 1
             self.failed = True
             print("[보관] 저장 장치가 너무 느려 1분을 버림")
 
     def _lock_loop(self) -> None:
-        while (part := self.todo.get()) is not None:
+        while (job := self.todo.get()) is not None:
+            part, rec = job
             try:
-                self._lock(part)
+                self._lock(part, rec)
             except Exception as e:
                 print(f"[보관] 저장 실패: {e}")
                 self.failed = True
@@ -200,11 +211,12 @@ class RawVault:
                 except OSError as e:
                     print(f"[보관] 임시 파일 삭제 실패: {e}")
 
-    def _lock(self, part: Path) -> None:
-        out = self.folder / (part.stem + SUFFIX)
+    def _lock(self, part: Path, rec: int) -> None:
+        stem = f"{part.stem}_r{rec:09d}"
+        out = self.folder / (stem + SUFFIX)
         n = 1
-        while out.exists():      # 시계가 되돌아가 이름이 겹치는 경우
-            out = self.folder / f"{part.stem}_{n}{SUFFIX}"
+        while out.exists():      # 같은 초에 두 파일이 끝난 경우
+            out = self.folder / f"{stem}_{n}{SUFFIX}"
             n += 1
         half = out.with_name(out.name + ".part")
         self._cleanup()          # 자리를 먼저 만든다
@@ -227,15 +239,11 @@ class RawVault:
             self.part = None
 
     def _cleanup(self) -> None:
-        base = time.time() - time.monotonic()
-        if abs(base - self.clock_base) > 120:
-            self._distrust_clock("시계가 갑자기 바뀜")
-        self.clock_base = base
-        files = sorted((t, f) for f in self.folder.glob("*" + SUFFIX) if (t := file_time(f)))
-        if time.monotonic() >= self.no_delete_until:
-            limit = time.time() - self.keep_s
-            while files and files[0][0] + self.segment < limit:
-                files.pop(0)[1].unlink(missing_ok=True)
+        files = sorted((recorded_at(f), f.name, f) for f in self.folder.glob("*" + SUFFIX)
+                       if file_time(f))
+        limit = self.recorded() - self.keep_s
+        while files and files[0][0] < limit:     # 그 파일 뒤로 보관 시간 넘게 더 촬영함
+            files.pop(0)[2].unlink(missing_ok=True)
         while files and shutil.disk_usage(self.folder).free < self.min_free:
             print("[보관] 저장 공간 부족, 가장 오래된 파일 삭제")
-            files.pop(0)[1].unlink(missing_ok=True)
+            files.pop(0)[2].unlink(missing_ok=True)

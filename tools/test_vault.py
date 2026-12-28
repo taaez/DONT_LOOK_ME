@@ -47,10 +47,12 @@ def feed(v, sec, fps=15):
     return states
 
 
-def fake(folder, ago_h):
+def fake(folder, rec, ago_h=0):
+    """촬영 누적 시간 rec초에 끝난 가짜 보관 파일. ago_h는 이름에 적힌 시계 시각(삭제와 무관)."""
     d = ROOT / folder
     d.mkdir(exist_ok=True)
-    f = d / (datetime.fromtimestamp(time.time() - ago_h * 3600).strftime(V.NAME_FORMAT) + V.SUFFIX)
+    stem = datetime.fromtimestamp(time.time() - ago_h * 3600).strftime(V.NAME_FORMAT)
+    f = d / f"{stem}_r{rec:09d}{V.SUFFIX}"
     f.write_text("x")
     return f
 
@@ -96,28 +98,32 @@ def t4():
 
 
 def t5():
-    "24시간 지난 것만 지우고 다른 파일은 안 건드림"
-    old, new = fake("b", 25), fake("b", 23)
+    "그 뒤로 보관 시간(24시간)만큼 더 촬영한 파일만 지우고 다른 파일은 안 건드림"
+    day = 24 * 3600
+    old, new = fake("b", 1000), fake("b", 1000 + day - 600)
+    last = fake("b", 1000 + day + 10)       # 지금까지 촬영한 누적 시간 = 이 파일 끝
     (ROOT / "b" / "memo.txt").write_text("x")
     v = make("b")
     feed(v, 3)
     v.close()
-    assert not old.exists() and new.exists() and (ROOT / "b" / "memo.txt").exists()
+    assert not old.exists() and new.exists() and last.exists() and (ROOT / "b" / "memo.txt").exists()
+    assert all(V.recorded_at(f) >= 1000 + day + 10 for f in (ROOT / "b").glob("*.age")
+               if f not in (new, last))
 
 
 def t6():
-    "시계가 과거로 틀어지면 시간 기준 삭제를 멈춤"
-    fake("c", -5)
-    old = fake("c", 25)
+    "꺼져 있던 시간과 틀린 시계는 세지 않음 (이름의 시각이 며칠 전, 미래여도 촬영 시간으로만 판단)"
+    past, future = fake("c", 500, ago_h=72), fake("c", 600, ago_h=-5)
     v = make("c")
     feed(v, 3)
     v.close()
-    assert old.exists()
+    assert past.exists() and future.exists()
+    assert v.recorded_base == 600 and v.recorded() >= 603
 
 
 def t7():
     "저장 공간이 모자라면 오래된 것부터 지움"
-    f = fake("d", 23)
+    f = fake("d", 100)
     v = make("d", min_free_gb=1e6)
     feed(v, 3)
     v.close()

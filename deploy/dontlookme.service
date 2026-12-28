@@ -17,8 +17,10 @@ ExecStartPre=/usr/bin/sleep 1
 # --lan-mode 필수: 빼면 화면 위에 진단 글자판이 붙는다. 랜선이 빠진 운영모드에서는 가린 화면만 나온다.
 # --save, --log는 운영모드에서 쓰지 않는다.
 # 화면 출력과 모델(카메라 크기, YOLO 입력 크기)은 /etc/default/dontlookme에서 바꾼다.
-# 원본 보관(vault)은 트래커에 아직 합치지 않았다. 합친 뒤 $DLM_VAULT를 다시 넘긴다.
+# 원본 보관(vault)은 $DLM_VAULT로 켠다. 비어 있으면 보관하지 않는다 (docs/원본보관_설정.md).
 EnvironmentFile=/etc/default/dontlookme
-ExecStart=/home/dontlookme/DONT_LOOK_ME/.venv/bin/python src/person_mask_tracking.py --source picamera --lan-mode eth0 $DLM_OUTPUT $DLM_MODEL
+ExecStart=/home/dontlookme/DONT_LOOK_ME/.venv/bin/python src/person_mask_tracking.py --source picamera --lan-mode eth0 $DLM_OUTPUT $DLM_MODEL $DLM_VAULT
+# 끌 때 보관 중이던 마지막 1분을 잠글 시간을 준다.
+TimeoutStopSec=60
 Restart=always
 RestartSec=2

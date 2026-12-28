@@ -11,6 +11,7 @@ import argparse
 from collections import deque
 import csv
 from pathlib import Path
+import signal
 import time
 
 import cv2
@@ -198,6 +199,16 @@ def capture_background(source, predict, path):
     print(f"빈 방 사진 저장: {path}  (사람이 없는지 직접 열어 확인하세요)")
 
 
+def draw_rec(view, status):
+    """오른쪽 아래에 원본 보관 상태(REC OK/WAIT/FAIL)를 표시한다."""
+    text = f"REC {status}"
+    color = {"OK": (0, 200, 0), "WAIT": (0, 200, 255)}.get(status, (0, 0, 255))
+    (w, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
+    pos = (view.shape[1] - w - 10, view.shape[0] - 12)
+    cv2.putText(view, text, pos, cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4, cv2.LINE_AA)
+    cv2.putText(view, text, pos, cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2, cv2.LINE_AA)
+
+
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     add_lan_mode(p)
@@ -242,6 +253,16 @@ def parse_args():
     p.add_argument("--group-fill", action="store_true",
                    help="실험(비추천): 사람 마스크 2개 이상이 붙은 덩어리를 볼록 껍질로 채움. 겹친 사람이 한 덩어리로 보임")
     p.add_argument("--drop-frames", default="", help="시험용: 이 번호의 검출을 버림. 예: 2,4")
+    p.add_argument("--vault", default=None, metavar="FOLDER",
+                   help="원본을 1분 단위로 잠가서 보관할 폴더 (예: ~/vault). docs/원본보관_설정.md 참고")
+    p.add_argument("--vault-keys", default=str(Path.home() / "vault_keys.txt"),
+                   help="잠그는 열쇠(age1...)가 적힌 파일. 한 줄에 하나, 여러 개 가능")
+    p.add_argument("--vault-hours", type=float, default=24, help="보관 시간. 지나면 자동 삭제")
+    p.add_argument("--vault-segment", type=float, default=60, help="파일 하나의 길이(초)")
+    p.add_argument("--vault-fps", type=float, default=None,
+                   help="보관 영상의 FPS (기본: --fps와 같음). 낮추면 CPU와 용량이 준다")
+    p.add_argument("--vault-tmp", default="/dev/shm/dontlookme",
+                   help="잠그기 전 원본을 잠깐 두는 메모리 폴더")
     p.add_argument("--save")
     p.add_argument("--log")
     p.add_argument("--no-show", action="store_true")
@@ -269,7 +290,13 @@ def parse_args():
     return args
 
 
+def _stop(*_):
+    raise KeyboardInterrupt
+
+
 def main():
+    # systemd가 끌 때(SIGTERM)도 finally를 거쳐 보관 중이던 원본을 잠그고 끝낸다.
+    signal.signal(signal.SIGTERM, _stop)
     args = parse_args()
     lan = LanMode(args.lan_mode) if args.lan_mode else None
     drops = {int(x) for x in args.drop_frames.split(",") if x.strip()}
@@ -302,6 +329,14 @@ def main():
                          args.conf, args.max_cover, background, cover_changes=args.cover_changes,
                          edge_cover=args.edge_cover if args.edge_cover >= 0 else None)
     fps = (source.cap.get(cv2.CAP_PROP_FPS) if source.cap else 0) or args.fps or 15
+    vault = None
+    if args.vault:
+        from vault import RawVault
+        vault = RawVault(Path(args.vault).expanduser(), Path(args.vault_keys).expanduser(),
+                         hours=args.vault_hours, segment=args.vault_segment,
+                         fps=args.vault_fps or args.fps or 15, tmp=args.vault_tmp)
+        if args.save:
+            print("[주의] --save는 화면을 그대로 내보낸다. 실제 장치에서는 쓰지 않는다", flush=True)
     print(f"마스킹 설정: mode={args.mask_mode}, dilate={args.dilate}, color={args.color}, "
           f"outline={args.mask_outline}, mosaic_block={args.mosaic_block}", flush=True)
 
@@ -353,6 +388,8 @@ def main():
                 view[:rows] = panel[:rows]
                 cv2.putText(view, "MAINTENANCE", (8, len(view) - 10),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2)
+        if vault:
+            draw_rec(view, vault.status())
         if args.save:
             if writer is None:
                 Path(args.save).parent.mkdir(parents=True, exist_ok=True)
@@ -380,6 +417,8 @@ def main():
                 break               # 영상 파일 끝
             number += 1
             captured_at = time.monotonic()
+            if vault and image is not None:
+                vault.push(image)   # 가리기 전 원본. 잠가서 보관하고, 저장이 밀려도 기다리지 않는다
             item = Frame(number, captured_at if source.live else (number - 1) / fps, image,
                          captured_at=captured_at)
             if image is not None:
@@ -410,6 +449,8 @@ def main():
         for ready in tracker.flush():
             output(ready)
         source.close()
+        if vault:
+            vault.close()
         if writer:
             writer[0].release()
         if log:
