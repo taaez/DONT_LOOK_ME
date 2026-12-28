@@ -2,7 +2,7 @@
 
 랜선을 연결해 정비모드에 들어가면 마스킹 표현 모드(불투명 채우기 / 모자이크)와
 세부 옵션을 터치로 바꾸고 즉시 저장한다. 저장된 설정은 랜선을 뽑아 운영모드로
-전환될 때 src/person_mask.py가 자동으로 읽어 적용한다.
+전환될 때 운영 프로그램(src/person_mask_tracking.py)이 자동으로 읽어 적용한다.
 
 PC에서 테스트 실행:
     python deploy/dlm_panel.py --windowed
@@ -36,6 +36,8 @@ for _p in _CANDIDATE_SRC:
 from mask_style import (  # noqa: E402
     COLOR_PRESETS,
     DEFAULT_CONFIG,
+    MOSAIC_MAX,
+    MOSAIC_MIN,
     apply_mask,
     default_config_path,
     load_mask_config,
@@ -319,7 +321,7 @@ class ControlPanel:
             command=lambda: self._step_mosaic(4),
         ).pack(side="left", padx=6)
         tk.Label(
-            block_row, text="클수록 더 강하게 가림 (8~48px)",
+            block_row, text=f"클수록 더 강하게 가림 ({MOSAIC_MIN}~{MOSAIC_MAX}px)",
             bg=CARD, fg=MUTED, font=self._font(11), padx=10,
         ).pack(side="left")
 
@@ -328,35 +330,17 @@ class ControlPanel:
         tune_card.pack(fill="x")
 
         tk.Label(
-            tune_card, text="3. 검출 세부 조정", bg=CARD, fg=FG,
+            tune_card, text="3. 가림 영역 조정", bg=CARD, fg=FG,
             font=self._font(16, "bold"), anchor="w",
         ).pack(fill="x", pady=(0, 10))
 
         tune_row = tk.Frame(tune_card, bg=CARD)
         tune_row.pack(fill="x")
-        tune_row.grid_columnconfigure(0, weight=1, uniform="tune")
-        tune_row.grid_columnconfigure(1, weight=1, uniform="tune")
-
-        # 민감도 (conf)
-        conf_box = tk.Frame(tune_row, bg=CARD_ALT, padx=14, pady=10)
-        conf_box.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
-        tk.Label(conf_box, text="검출 임계값 (conf)", bg=CARD_ALT, fg=MUTED, font=self._font(12)).pack(anchor="w")
-        conf_ctrl = tk.Frame(conf_box, bg=CARD_ALT)
-        conf_ctrl.pack(fill="x", pady=(6, 0))
-        tk.Button(
-            conf_ctrl, text="−", bg=CARD, fg=FG, font=self._font(16, "bold"),
-            relief="flat", width=3, cursor="hand2", command=lambda: self._step_conf(-0.05),
-        ).pack(side="left")
-        self.lbl_conf = tk.Label(conf_ctrl, text="", bg=CARD_ALT, fg=FG, font=self._font(16, "bold"))
-        self.lbl_conf.pack(side="left", expand=True)
-        tk.Button(
-            conf_ctrl, text="+", bg=CARD, fg=FG, font=self._font(16, "bold"),
-            relief="flat", width=3, cursor="hand2", command=lambda: self._step_conf(0.05),
-        ).pack(side="right")
+        tune_row.grid_columnconfigure(0, weight=1)
 
         # 경계 확장 (dilate)
         dil_box = tk.Frame(tune_row, bg=CARD_ALT, padx=14, pady=10)
-        dil_box.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+        dil_box.grid(row=0, column=0, sticky="nsew")
         tk.Label(dil_box, text="마스크 확장 (dilate)", bg=CARD_ALT, fg=MUTED, font=self._font(12)).pack(anchor="w")
         dil_ctrl = tk.Frame(dil_box, bg=CARD_ALT)
         dil_ctrl.pack(fill="x", pady=(6, 0))
@@ -460,11 +444,7 @@ class ControlPanel:
         self._save_and_refresh()
 
     def _step_mosaic(self, delta: int) -> None:
-        self.cfg["mosaic_block"] = max(8, min(48, int(self.cfg["mosaic_block"]) + delta))
-        self._save_and_refresh()
-
-    def _step_conf(self, delta: float) -> None:
-        self.cfg["conf"] = round(max(0.10, min(0.70, float(self.cfg["conf"]) + delta)), 2)
+        self.cfg["mosaic_block"] = max(MOSAIC_MIN, min(MOSAIC_MAX, int(self.cfg["mosaic_block"]) + delta))
         self._save_and_refresh()
 
     def _step_dilate(self, delta: int) -> None:
@@ -551,7 +531,6 @@ class ControlPanel:
             self.btn_outline.configure(text="꺼짐 (OFF)", bg=CARD_ALT, fg=MUTED)
 
         self.lbl_block.configure(text=f"{self.cfg['mosaic_block']} px")
-        self.lbl_conf.configure(text=f"{self.cfg['conf']:.2f}")
         self.lbl_dilate.configure(text=f"{self.cfg['dilate']} px")
 
         self._render_preview()

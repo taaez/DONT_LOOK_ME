@@ -127,17 +127,18 @@ def parse_args() -> argparse.Namespace:
                    help="웹캠 번호, 'picamera', 영상/이미지 경로, 스트림 주소(http://, rtsp://)")
     p.add_argument("--weights", default=str(DEFAULT_WEIGHTS),
                    help=".pt / ncnn 모델 폴더 / .onnx")
-    p.add_argument("--imgsz", type=int, default=640, help="라즈베리파이는 320~416 권장")
+    p.add_argument("--imgsz", type=int, nargs="+", default=[640],
+                   help="YOLO 입력 크기. 숫자 1개(정사각형) 또는 2개(세로 가로, 예: 224 384). 라즈베리파이는 320~416 권장")
     p.add_argument("--conf", type=float, default=None,
-                   help="낮출수록 놓치는 사람이 줄고 오검출이 늘어난다 (기본: 설정 파일 또는 0.25)")
-    p.add_argument("--dilate", type=int, default=None, help="마스크 경계 확장 픽셀 (기본: 설정 파일 또는 8)")
+                   help="낮출수록 놓치는 사람이 줄고 오검출이 늘어난다 (기본 0.25. 제어패널에서는 바꾸지 않는다)")
+    p.add_argument("--dilate", type=int, default=None, help="마스크 경계 확장 픽셀 (기본: 설정 파일 또는 12)")
     p.add_argument("--color", default=None, help="가림 색 B,G,R (기본: 설정 파일 또는 40,40,40)")
     p.add_argument("--mask-config", default=None,
                    help="정비모드 제어패널 설정 JSON 경로 (기본: DLM_MASK_CONFIG 또는 기본 경로)")
     p.add_argument("--mask-mode", choices=VALID_MODES, default=None,
                    help="마스킹 표현 모드: solid(불투명 채우기) / mosaic(모자이크)")
     p.add_argument("--mosaic-block", type=int, default=None,
-                   help="모자이크 블록 크기(픽셀, 8~48)")
+                   help="모자이크 블록 크기(픽셀, 16~48)")
     p.add_argument("--mask-outline", action="store_true", default=None,
                    help="불투명 채우기 시 사람 외곽선 강조 표시")
     p.add_argument("--device", default=None, help="cpu, 0 등 (기본: 자동)")
@@ -158,7 +159,11 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--stream", type=int, default=0, metavar="PORT",
                    help="브라우저 실시간 화면 포트 (예: 8000 -> http://<파이주소>:8000). 0이면 끔")
     p.add_argument("--export", choices=["ncnn", "onnx"], help="모델 변환 후 종료")
-    return p.parse_args()
+    args = p.parse_args()
+    if len(args.imgsz) > 2:
+        p.error("--imgsz는 숫자 1개 또는 2개(세로 가로)")
+    args.imgsz = args.imgsz[0] if len(args.imgsz) == 1 else tuple(args.imgsz)
+    return args
 
 
 def _stop(*_):
@@ -182,7 +187,7 @@ def main() -> None:
     mask_mode = args.mask_mode if args.mask_mode is not None else cfg["mode"]
     mosaic_block = args.mosaic_block if args.mosaic_block is not None else cfg["mosaic_block"]
     mask_outline = args.mask_outline if args.mask_outline is not None else cfg["outline"]
-    conf = args.conf if args.conf is not None else cfg["conf"]
+    conf = args.conf if args.conf is not None else 0.25
     dilate = args.dilate if args.dilate is not None else cfg["dilate"]
     if args.color is not None:
         color = tuple(int(c) for c in args.color.split(","))

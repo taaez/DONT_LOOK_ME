@@ -20,6 +20,7 @@ from camera import open_source
 from gap_tracking import COVERED, DETECTED, HOLD, TRACKED, Frame, GapTracker, Person, render
 from lan_mode import LanMode, add_lan_mode
 from mask_smoothing import MaskSmoother
+from mask_style import VALID_MODES, apply_mask, load_mask_config
 
 PERSON_CLASS = 0
 COLORS = {DETECTED: (0, 255, 0), TRACKED: (0, 200, 255), COVERED: (0, 128, 255), HOLD: (0, 0, 255)}
@@ -226,8 +227,14 @@ def parse_args():
     p.add_argument("--cover-changes", action="store_true",
                    help="놓친 동안 마지막으로 잡힌 프레임과 달라진 곳도 가림 (노출은 줄고 과다 가림은 늘어남)")
     p.add_argument("--reopen-delay", type=float, default=3, help="카메라를 다시 여는 간격(초)")
-    p.add_argument("--dilate", type=int, default=12,
-                   help="마스크 경계를 넓히는 픽셀 (2026-12-28 평가로 8 -> 12)")
+    p.add_argument("--dilate", type=int, default=None,
+                   help="마스크 경계를 넓히는 픽셀 (기본: 설정 파일, 없으면 12. 2026-12-28 평가로 8 -> 12)")
+    p.add_argument("--mask-config", default=None,
+                   help="정비모드 제어패널 설정 JSON (기본: DLM_MASK_CONFIG 또는 기본 경로)")
+    p.add_argument("--mask-mode", choices=VALID_MODES, default=None, help="solid(단색) / mosaic(모자이크). 기본: 설정 파일")
+    p.add_argument("--mosaic-block", type=int, default=None, help="모자이크 블록 크기(px). 기본: 설정 파일")
+    p.add_argument("--mask-outline", action="store_true", default=None, help="단색일 때 외곽선 표시. 기본: 설정 파일")
+    p.add_argument("--color", default=None, help="가림 색 B,G,R. 기본: 설정 파일 (40,40,40)")
     p.add_argument("--hold-mask", type=float, default=0.15, metavar="SEC",
                    help="최근 SEC초의 가림 영역을 합쳐 칠함 (얼굴/손 깜빡임 방지). 0이면 끔")
     p.add_argument("--group-fill", action="store_true",
@@ -238,6 +245,17 @@ def parse_args():
     p.add_argument("--no-show", action="store_true")
     p.add_argument("--fullscreen", action="store_true")
     args = p.parse_args()
+    cfg = load_mask_config(args.mask_config)
+    args.dilate = cfg["dilate"] if args.dilate is None else args.dilate
+    args.mask_mode = args.mask_mode or cfg["mode"]
+    args.mosaic_block = cfg["mosaic_block"] if args.mosaic_block is None else args.mosaic_block
+    args.mask_outline = cfg["outline"] if args.mask_outline is None else args.mask_outline
+    try:
+        args.color = tuple(int(c) for c in (args.color.split(",") if args.color else cfg["color"]))
+    except ValueError:
+        p.error("--color는 B,G,R 숫자 3개")
+    if len(args.color) != 3 or args.mosaic_block < 4:
+        p.error("설정값이 잘못됨")
     if (args.max_gap < 1 or args.dilate < 0 or args.hold_mask < 0 or not 0 < args.nms_iou <= 1 or not 0 < args.mask_threshold < 1
             or not 0 <= args.min_iou <= 1 or args.max_distance <= 0
             or not 0 < args.same_overlap <= 1 or not 0 < args.low_conf <= args.conf
@@ -281,6 +299,13 @@ def main():
     tracker = GapTracker(args.max_gap, args.min_iou, args.max_distance, args.same_overlap,
                          args.conf, args.max_cover, background, cover_changes=args.cover_changes)
     fps = (source.cap.get(cv2.CAP_PROP_FPS) if source.cap else 0) or args.fps or 15
+    print(f"마스킹 설정: mode={args.mask_mode}, dilate={args.dilate}, color={args.color}, "
+          f"outline={args.mask_outline}, mosaic_block={args.mosaic_block}", flush=True)
+
+    def style(image, mask):
+        return apply_mask(image, mask, mode=args.mask_mode, color=args.color,
+                          outline=args.mask_outline, mosaic_block=args.mosaic_block)
+
     smoother = MaskSmoother(args.hold_mask, args.group_fill)
     recent, missed = deque(maxlen=8), deque(maxlen=16)
     writer = log = last_view = None
@@ -299,7 +324,7 @@ def main():
         nonlocal writer, last_view
         recent.appendleft(f"#{item.number}:{item.state}")
         smoother.apply(item)
-        view = render(item, args.dilate, last_view, (args.height, args.width, 3))
+        view = render(item, args.dilate, last_view, (args.height, args.width, 3), style)
         color = COLORS[item.state]
         if item.state == HOLD:      # 멈춘 화면을 실시간으로 착각하지 않게 작은 표시를 띄운다
             cv2.circle(view, (view.shape[1] - 62, 14), 5, color, -1)

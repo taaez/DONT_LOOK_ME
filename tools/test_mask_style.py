@@ -32,7 +32,6 @@ class MaskStyleTest(unittest.TestCase):
                     "color": [10, 20, 300],
                     "outline": True,
                     "mosaic_block": 100,
-                    "conf": 0.01,
                     "dilate": -5,
                 },
                 cfg_path,
@@ -43,7 +42,9 @@ class MaskStyleTest(unittest.TestCase):
             self.assertEqual(loaded["color"], [10, 20, 255])
             self.assertTrue(loaded["outline"])
             self.assertEqual(loaded["mosaic_block"], 48)
-            self.assertEqual(loaded["conf"], 0.10)
+            self.assertEqual(normalize_config({"mosaic_block": 8})["mosaic_block"], 16)
+            self.assertEqual(DEFAULT_CONFIG["dilate"], 12)
+            self.assertNotIn("conf", loaded)
             self.assertEqual(loaded["dilate"], 0)
 
     def test_corrupt_config_falls_back_to_default(self):
@@ -93,6 +94,20 @@ class MaskStyleTest(unittest.TestCase):
         empty = np.zeros((40, 40), dtype=np.uint8)
         out_empty = apply_mask(frame, empty, mode="solid")
         self.assertTrue(np.array_equal(out_empty, frame))
+
+
+    def test_tracker_render_uses_style_on_dilated_mask(self):
+        from gap_tracking import DETECTED, Frame, render
+        image = np.full((60, 80, 3), 200, np.uint8)
+        mask = np.zeros((60, 80), bool)
+        mask[20:40, 30:50] = True
+        item = Frame(1, 0.0, image)
+        item.masks, item.state = [mask], DETECTED
+        gray = render(item, dilate=4)
+        styled = render(item, dilate=4, style=lambda img, m: apply_mask(img, m, mode="solid", color=(40, 40, 40)))
+        self.assertTrue(np.array_equal(gray, styled))     # 단색 기본은 예전과 같은 결과
+        mosaic = render(item, dilate=4, style=lambda img, m: apply_mask(img, m, mode="mosaic", mosaic_block=16))
+        self.assertTrue(np.array_equal(mosaic[:10], image[:10]))   # 가림 밖은 그대로
 
 
 if __name__ == "__main__":

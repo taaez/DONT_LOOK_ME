@@ -10,13 +10,15 @@ WorkingDirectory=/home/dontlookme/DONT_LOOK_ME
 Environment=DISPLAY=:0
 Environment=PYTHONUNBUFFERED=1
 Environment=DLM_MASK_CONFIG=/var/lib/dontlookme/mask_config.json
-# 정비 중 손으로 켠 프로그램이 카메라를 잡고 있으면 먼저 끝낸다.
-ExecStartPre=-/usr/bin/pkill -f src/person_mask.py
+# 정비 중 손으로 켠 프로그램(person_mask.py, person_mask_tracking.py)이 카메라를 잡고 있으면 먼저 끝낸다.
+ExecStartPre=-/usr/bin/pkill -f src/person_mask
 ExecStartPre=/usr/bin/sleep 1
-# --single 필수: 빼면 분할 화면이 되어 원본 영상이 디스플레이에 나온다.
-# --stream, --save, --log는 운영모드에서 쓰지 않는다.
-# 화면 출력, 모델, 원본 보관 옵션은 /etc/default/dontlookme에서 바꾼다.
+# 트래커(놓친 프레임 가림, 겹침 보강)를 실행한다. 가림 표현과 dilate는 제어패널 설정 파일을 읽는다.
+# --lan-mode 필수: 빼면 화면 위에 진단 글자판이 붙는다. 랜선이 빠진 운영모드에서는 가린 화면만 나온다.
+# --save, --log는 운영모드에서 쓰지 않는다.
+# 화면 출력과 모델(카메라 크기, YOLO 입력 크기)은 /etc/default/dontlookme에서 바꾼다.
+# 원본 보관(vault)은 트래커에 아직 합치지 않았다. 합친 뒤 $DLM_VAULT를 다시 넘긴다.
 EnvironmentFile=/etc/default/dontlookme
-ExecStart=/home/dontlookme/DONT_LOOK_ME/.venv/bin/python src/person_mask.py --source picamera --single $DLM_OUTPUT $DLM_MODEL $DLM_VAULT
+ExecStart=/home/dontlookme/DONT_LOOK_ME/.venv/bin/python src/person_mask_tracking.py --source picamera --lan-mode eth0 $DLM_OUTPUT $DLM_MODEL
 Restart=always
 RestartSec=2

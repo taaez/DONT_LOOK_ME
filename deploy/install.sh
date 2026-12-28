@@ -9,8 +9,11 @@ cd "$(dirname "$0")"
 APP=/home/dontlookme/DONT_LOOK_ME
 [ -x "$APP/.venv/bin/python" ] || { echo "가상환경이 없습니다: $APP/.venv"; exit 1; }
 
-MODEL=weights/v8n_256x320_ncnn_model
-[ -d "$APP/$MODEL" ] || { echo "NCNN 모델이 없습니다: $APP/$MODEL"; exit 1; }
+# 카메라 16:9(640x360)에 맞춘 YOLO 입력 224x384. 만들기(PC에서, 저장소 루트):
+#   python src/person_mask.py --export ncnn --imgsz 224 384
+#   mv weights/yolov8n-seg_ncnn_model weights/v8n_224x384_ncnn_model
+MODEL=weights/v8n_224x384_ncnn_model
+[ -d "$APP/$MODEL" ] || { echo "NCNN 모델이 없습니다: $APP/$MODEL (만드는 방법은 install.sh 위쪽 주석)"; exit 1; }
 
 if [ "${1:-}" = --static-ip ] && ! nmcli -t -f NAME con show | grep -qx dlm-maint; then
     nmcli con add type ethernet ifname eth0 con-name dlm-maint \
@@ -23,10 +26,8 @@ if [ ! -e /etc/default/dontlookme ]; then
     cat > /etc/default/dontlookme <<CONF
 # 디스플레이를 연결하면 "--fullscreen"으로 바꾼다. --no-show는 화면 출력 없이 실행만 한다.
 DLM_OUTPUT="--no-show"
-DLM_MODEL="--imgsz 320 --weights $MODEL"
-# 원본 보관 검증(B1~B9)이 끝나면 아래 줄을 다음으로 바꾼다:
-# DLM_VAULT="--vault /home/dontlookme/vault --vault-tmp /mnt/dlm/raw"
-DLM_VAULT=""
+# --imgsz는 모델을 변환한 크기(세로 가로)를 그대로 적는다. 숫자 하나면 정사각형으로 돌아 느려진다.
+DLM_MODEL="--width 640 --height 360 --imgsz 224 384 --weights $MODEL"
 CONF
 fi
 

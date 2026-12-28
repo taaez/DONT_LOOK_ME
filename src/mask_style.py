@@ -1,7 +1,8 @@
 """마스킹 표현 모드(불투명 채우기 / 모자이크) 렌더링과 설정 파일 입출력을 담당한다.
 
 정비모드 제어패널(deploy/dlm_panel.py)이 JSON 설정을 저장하고,
-운영모드(src/person_mask.py)가 시작할 때 같은 설정을 읽어 적용한다.
+운영모드(src/person_mask_tracking.py, src/person_mask.py)가 시작할 때 같은 설정을 읽어 적용한다.
+검출 기준(conf)은 사람이 바꾸지 않도록 설정 파일에 두지 않는다. 각 프로그램의 기본값을 쓴다.
 """
 from __future__ import annotations
 
@@ -14,6 +15,8 @@ import cv2
 import numpy as np
 
 VALID_MODES = ("solid", "mosaic")
+# 모자이크 블록이 작으면 얼굴을 알아볼 수 있어 최소 16px로 둔다 (640px 너비 기준)
+MOSAIC_MIN, MOSAIC_MAX = 16, 48
 
 # 색상 프리셋 (이름, BGR 튜플, HEX)
 COLOR_PRESETS = [
@@ -30,9 +33,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "mode": "solid",
     "color": [40, 40, 40],   # BGR
     "outline": False,
-    "mosaic_block": 22,      # 픽셀 블록 크기 (8~48)
-    "conf": 0.25,
-    "dilate": 8,
+    "mosaic_block": 22,      # 픽셀 블록 크기 (MOSAIC_MIN~MOSAIC_MAX)
+    "dilate": 12,            # 2026-12-28 평가로 8 -> 12
 }
 
 
@@ -69,13 +71,7 @@ def normalize_config(raw: dict[str, Any] | None) -> dict[str, Any]:
 
     try:
         block = int(raw.get("mosaic_block", cfg["mosaic_block"]))
-        cfg["mosaic_block"] = max(8, min(48, block))
-    except (TypeError, ValueError):
-        pass
-
-    try:
-        conf = float(raw.get("conf", cfg["conf"]))
-        cfg["conf"] = round(max(0.10, min(0.70, conf)), 2)
+        cfg["mosaic_block"] = max(MOSAIC_MIN, min(MOSAIC_MAX, block))
     except (TypeError, ValueError):
         pass
 

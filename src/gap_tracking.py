@@ -431,8 +431,11 @@ class GapTracker:
             known.moved = None
 
 
-def render(item, dilate=8, last_view=None, blank_shape=(480, 640, 3)):
-    """내보낼 화면을 만든다. HOLD면 last_view(마지막으로 가린 화면), 그것도 없으면 검은 화면."""
+def render(item, dilate=8, last_view=None, blank_shape=(480, 640, 3), style=None):
+    """내보낼 화면을 만든다. HOLD면 last_view(마지막으로 가린 화면), 그것도 없으면 검은 화면.
+
+    style(image, mask)를 주면 넓힌 가림 영역(mask, uint8)을 그 함수로 칠한다 (모자이크 등).
+    없으면 FILL 색으로 칠한다."""
     if item.state == HOLD:
         if last_view is not None:
             return last_view.copy()
@@ -448,5 +451,9 @@ def render(item, dilate=8, last_view=None, blank_shape=(480, 640, 3)):
         if dilate:
             k = 2 * dilate + 1
             spot = cv2.dilate(spot, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        if style is not None:
+            full = np.zeros_like(union)
+            full[area] = spot
+            return style(item.image, full)
         out[area] = cv2.copyTo(np.full_like(out[area], FILL), spot, out[area].copy())
     return out
