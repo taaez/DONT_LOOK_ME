@@ -40,4 +40,6 @@ install -m 644 dontlookme.service dlm-mode.service dlm-notice@.service dlm-panel
 systemctl daemon-reload
 systemctl enable dlm-mode.service
 systemctl restart dlm-mode.service
+# 이미 켜져 있던 제어패널, 마스킹은 예전 코드로 계속 돌므로 다시 켠다 (꺼져 있으면 그대로 둔다)
+systemctl try-restart dlm-panel.service dontlookme.service
 echo "설치 완료. 지금 모드: journalctl -u dlm-mode -n 1"
