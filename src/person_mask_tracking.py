@@ -19,12 +19,13 @@ import numpy as np
 from camera import open_source
 from gap_tracking import COVERED, DETECTED, HOLD, TRACKED, Frame, GapTracker, Person, render
 from lan_mode import LanMode, add_lan_mode
+from mask_smoothing import MaskSmoother
 
 PERSON_CLASS = 0
 COLORS = {DETECTED: (0, 255, 0), TRACKED: (0, 200, 255), COVERED: (0, 128, 255), HOLD: (0, 0, 255)}
 
 
-def keep_empty_masks_predictor():
+def keep_empty_masks_predictor(mask_threshold=0.5):
     """마스크가 빈 사람도 버리지 않는 YOLO 예측기.
 
     ultralytics는 박스는 찾았지만 마스크가 빈 검출을 결과에서 말없이 지운다.
@@ -39,11 +40,31 @@ def keep_empty_masks_predictor():
             masks = None
             if len(pred):
                 pred[:, :4] = ops.scale_boxes(img.shape[2:], pred[:, :4], orig_img.shape)
-                masks = ops.process_mask_native(proto, pred[:, 6:], pred[:, :4], orig_img.shape[:2])
+                masks = native_masks(proto, pred[:, 6:], pred[:, :4], orig_img.shape[:2], mask_threshold)
             return Results(orig_img, path=img_path, names=self.model.names,
                            boxes=pred[:, :6], masks=masks)
 
     return Predictor
+
+
+def native_masks(protos, coeffs, boxes, shape, threshold=0.5):
+    """ops.process_mask_native와 같되, 마스크 확률 기준을 바꿀 수 있다.
+
+    ultralytics는 확률 0.5(로짓 0)를 기준으로 0/1 마스크를 만든다. 기준을 낮추면 경계의
+    애매한 픽셀(손, 머리카락, 겹친 경계)까지 사람으로 칠한다. 상자 밖은 여전히 잘라낸다.
+    """
+    import math
+    import torch
+    from ultralytics.utils import ops
+    if threshold == 0.5:
+        return ops.process_mask_native(protos, coeffs, boxes, shape)
+    c, mh, mw = protos.shape
+    if coeffs.shape[0] == 0:
+        return torch.zeros((0, *shape), dtype=torch.uint8, device=coeffs.device)
+    logit = math.log(threshold / (1 - threshold))
+    logits = (coeffs @ protos.float().view(c, -1)).view(-1, mh, mw)
+    masks = ops.scale_masks(logits[None], shape)[0].gt_(logit).byte()
+    return ops.crop_mask(masks, boxes)
 
 
 class ByteTrack:
@@ -183,6 +204,10 @@ def parse_args():
     p.add_argument("--weights", default=str(Path(__file__).resolve().parents[1] / "weights/yolov8n-seg.pt"))
     p.add_argument("--imgsz", type=int, default=320)
     p.add_argument("--conf", type=float, default=0.25, help="이 이상이면 무조건 가림")
+    p.add_argument("--mask-threshold", type=float, default=0.5,
+                   help="마스크 확률 기준. 낮추면 경계와 작은 조각(손, 얼굴)까지 더 칠함 (ultralytics 기본 0.5)")
+    p.add_argument("--nms-iou", type=float, default=0.9,
+                   help="겹친 상자 정리 기준. 높을수록 많이 겹친 두 사람을 둘 다 남긴다 (ultralytics 기본 0.7)")
     p.add_argument("--low-conf", type=float, default=0.1, help="이 이상이면 기존 사람과 이어질 때만 가림")
     p.add_argument("--fps", type=int, default=15)
     p.add_argument("--width", type=int, default=640)
@@ -199,14 +224,20 @@ def parse_args():
     p.add_argument("--cover-changes", action="store_true",
                    help="놓친 동안 마지막으로 잡힌 프레임과 달라진 곳도 가림 (노출은 줄고 과다 가림은 늘어남)")
     p.add_argument("--reopen-delay", type=float, default=3, help="카메라를 다시 여는 간격(초)")
-    p.add_argument("--dilate", type=int, default=8)
+    p.add_argument("--dilate", type=int, default=12,
+                   help="마스크 경계를 넓히는 픽셀 (2026-12-28 평가로 8 -> 12)")
+    p.add_argument("--hold-mask", type=float, default=0.15, metavar="SEC",
+                   help="최근 SEC초의 가림 영역을 합쳐 칠함 (얼굴/손 깜빡임 방지). 0이면 끔")
+    p.add_argument("--group-fill", action="store_true",
+                   help="실험(비추천): 사람 마스크 2개 이상이 붙은 덩어리를 볼록 껍질로 채움. 겹친 사람이 한 덩어리로 보임")
     p.add_argument("--drop-frames", default="", help="시험용: 이 번호의 검출을 버림. 예: 2,4")
     p.add_argument("--save")
     p.add_argument("--log")
     p.add_argument("--no-show", action="store_true")
     p.add_argument("--fullscreen", action="store_true")
     args = p.parse_args()
-    if (args.max_gap < 1 or args.dilate < 0 or not 0 <= args.min_iou <= 1 or args.max_distance <= 0
+    if (args.max_gap < 1 or args.dilate < 0 or args.hold_mask < 0 or not 0 < args.nms_iou <= 1 or not 0 < args.mask_threshold < 1
+            or not 0 <= args.min_iou <= 1 or args.max_distance <= 0
             or not 0 < args.same_overlap <= 1 or not 0 < args.low_conf <= args.conf
             or args.track_buffer < args.max_gap or args.max_cover < 0):
         p.error("설정값이 잘못됨")
@@ -220,11 +251,11 @@ def main():
 
     from ultralytics import YOLO
     model = YOLO(args.weights, task="segment")
-    predictor = keep_empty_masks_predictor()
+    predictor = keep_empty_masks_predictor(args.mask_threshold)
 
     def predict(image):
         """(박스, 마스크)를 numpy로. retina_masks=True라 마스크는 원본 화면 크기다."""
-        result = model.predict(image, predictor=predictor, imgsz=args.imgsz, conf=args.low_conf,
+        result = model.predict(image, predictor=predictor, imgsz=args.imgsz, conf=args.low_conf, iou=args.nms_iou,
                                classes=[PERSON_CLASS], retina_masks=True, verbose=False)[0]
         return (result.boxes.cpu().numpy(),
                 None if result.masks is None else result.masks.data.cpu().numpy())
@@ -245,6 +276,7 @@ def main():
     tracker = GapTracker(args.max_gap, args.min_iou, args.max_distance, args.same_overlap,
                          args.conf, args.max_cover, background, cover_changes=args.cover_changes)
     fps = (source.cap.get(cv2.CAP_PROP_FPS) if source.cap else 0) or args.fps or 15
+    smoother = MaskSmoother(args.hold_mask, args.group_fill)
     recent, missed = deque(maxlen=8), deque(maxlen=16)
     writer = log = last_view = None
     number = 0
@@ -261,6 +293,7 @@ def main():
     def output(item):
         nonlocal writer, last_view
         recent.appendleft(f"#{item.number}:{item.state}")
+        smoother.apply(item)
         view = render(item, args.dilate, last_view, (args.height, args.width, 3))
         color = COLORS[item.state]
         if item.state == HOLD:      # 멈춘 화면을 실시간으로 착각하지 않게 작은 표시를 띄운다
