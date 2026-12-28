@@ -138,6 +138,14 @@ def t8():
         v.close()
 
 
+def t12():
+    "이 장치의 age로 잠글 수 없는 열쇠(예: 옛 age에 age1pq 열쇠)면 시작할 때 FAIL"
+    (ROOT / "bad_keys.txt").write_text("age1pq1thisisnotarealkey\n")
+    v = make("i", "bad_keys.txt")
+    assert v.status() == "FAIL" and "잠글 수 없음" in v.problem, v.problem
+    v.close()
+
+
 def t9():
     "저장에 실패하면 FAIL이고 잠기지 않은 원본이 안 남음"
     v = make("f")
@@ -186,10 +194,12 @@ def main() -> None:
     bad = 0
     try:
         for k in ("owner1", "owner2", "other"):
-            sh("age-keygen", "-o", ROOT / f"{k}.key")
+            # Pi와 같은 옛 형식 열쇠. 새 age(1.4~)는 -pq=false가 필요하고 옛 age에는 이 옵션이 없다
+            if sh("age-keygen", "-pq=false", "-o", ROOT / f"{k}.key").returncode:
+                sh("age-keygen", "-o", ROOT / f"{k}.key")
         (ROOT / "ok.txt").write_text("".join(sh("age-keygen", "-y", ROOT / f"{k}.key").stdout
                                              for k in ("owner1", "owner2")))
-        for i, t in enumerate((t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11), 1):
+        for i, t in enumerate((t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12), 1):
             try:
                 t()
                 print(f"[통과] {i:2d}. {t.__doc__}", flush=True)
@@ -199,7 +209,7 @@ def main() -> None:
     finally:
         shutil.rmtree(ROOT, ignore_errors=True)
         shutil.rmtree(TMP, ignore_errors=True)
-    print(f"\n결과: 11개 중 {11 - bad}개 통과")
+    print(f"\n결과: 12개 중 {12 - bad}개 통과")
     sys.exit(bool(bad))
 
 

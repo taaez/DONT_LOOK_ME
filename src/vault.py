@@ -52,6 +52,15 @@ def check_keys(path) -> str:
         return "잠그는 열쇠(age1로 시작)가 없음"
     if shutil.which("age") is None:
         return "age가 설치되지 않음 (sudo apt install age)"
+    # 이 장치의 age로 실제로 잠가 본다. 새 age(1.4~)의 기본 열쇠(age1pq...)는 옛 age(1.2)가 못 쓴다.
+    try:
+        r = subprocess.run(["age", "-R", str(path), "-o", "/dev/null"], input=b"test",
+                           capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"age 시험 잠그기 실패: {e}"
+    if r.returncode:
+        hint = " (age-keygen -pq=false 로 만든 열쇠를 쓸 것)" if "age1pq" in text else ""
+        return f"이 열쇠로 잠글 수 없음{hint}: {r.stderr.decode(errors='replace').strip()[:200]}"
     return ""
 
 
