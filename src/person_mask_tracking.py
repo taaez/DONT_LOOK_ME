@@ -202,7 +202,9 @@ def parse_args():
     add_lan_mode(p)
     p.add_argument("--source", default="0")
     p.add_argument("--weights", default=str(Path(__file__).resolve().parents[1] / "weights/yolov8n-seg.pt"))
-    p.add_argument("--imgsz", type=int, default=320)
+    p.add_argument("--imgsz", type=int, nargs="+", default=[320], metavar="N",
+                   help="YOLO 입력 크기. 하나면 정사각형, 둘이면 세로 가로 (예: 224 384). "
+                        "NCNN 모델은 변환한 크기를 그대로 적어야 한다 (안 그러면 정사각형으로 돌아 느려짐)")
     p.add_argument("--conf", type=float, default=0.25, help="이 이상이면 무조건 가림")
     p.add_argument("--mask-threshold", type=float, default=0.5,
                    help="마스크 확률 기준. 낮추면 경계와 작은 조각(손, 얼굴)까지 더 칠함 (ultralytics 기본 0.5)")
@@ -241,6 +243,9 @@ def parse_args():
             or not 0 < args.same_overlap <= 1 or not 0 < args.low_conf <= args.conf
             or args.track_buffer < args.max_gap or args.max_cover < 0):
         p.error("설정값이 잘못됨")
+    if len(args.imgsz) > 2 or min(args.imgsz) < 32:
+        p.error("--imgsz는 숫자 1개 또는 2개(세로 가로)")
+    args.imgsz = args.imgsz[0] if len(args.imgsz) == 1 else tuple(args.imgsz)
     return args
 
 
