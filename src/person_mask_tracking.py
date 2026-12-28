@@ -222,6 +222,8 @@ def parse_args():
     p.add_argument("--track-buffer", type=int, default=22, help="ByteTrack이 놓친 번호를 기억하는 프레임 수")
     p.add_argument("--max-cover", type=float, default=1.5,
                    help="놓친 사람을 가리는 최대 시간(초). 짧으면 잔상이, 길면 노출이 줄어듦. 0이면 제한 없음")
+    p.add_argument("--edge-cover", type=float, default=0.3, metavar="SEC",
+                   help="화면 가장자리(위, 아래, 왼쪽, 오른쪽)로 나간 사람을 가리는 시간(초). 음수면 끔(--max-cover만 씀)")
     p.add_argument("--background", help="빈 방 사진 (선택). 빈 자리의 가림을 더 일찍 풂")
     p.add_argument("--capture-background", metavar="PATH", help="빈 방 사진을 찍어 저장하고 종료")
     p.add_argument("--cover-changes", action="store_true",
@@ -297,7 +299,8 @@ def main():
         raise SystemExit("영상을 열 수 없음")
     byte = ByteTrack(args.conf, args.low_conf, args.track_buffer)
     tracker = GapTracker(args.max_gap, args.min_iou, args.max_distance, args.same_overlap,
-                         args.conf, args.max_cover, background, cover_changes=args.cover_changes)
+                         args.conf, args.max_cover, background, cover_changes=args.cover_changes,
+                         edge_cover=args.edge_cover if args.edge_cover >= 0 else None)
     fps = (source.cap.get(cv2.CAP_PROP_FPS) if source.cap else 0) or args.fps or 15
     print(f"마스킹 설정: mode={args.mask_mode}, dilate={args.dilate}, color={args.color}, "
           f"outline={args.mask_outline}, mosaic_block={args.mosaic_block}", flush=True)

@@ -100,6 +100,33 @@ def outside(box, shape):
     return x2 <= 0 or y2 <= 0 or x1 >= shape[1] or y1 >= shape[0]
 
 
+def leaving(last, predicted, shape, margin, move=0.005, sliver=0.25):
+    """화면 가장자리(위, 아래, 왼쪽, 오른쪽)에 닿아 있고 그쪽으로 움직이던(또는 거의 다 나간) 사람인지.
+
+    가까이 선 사람은 다리나 머리가 늘 위아래에 잘려 있으므로, 닿아 있기만 해서는 나간 것으로 보지 않는다.
+    마지막 위치(last)에서 예측 위치(predicted)로 박스 중심이 그 가장자리 쪽으로 move 비율 이상 움직였을 때만 나가는 중으로 본다.
+    """
+    if last is None:
+        return False
+    x1, y1, x2, y2 = last
+    mx, my = shape[1] * margin, shape[0] * margin
+    w, h = x2 - x1, y2 - y1
+    # 거의 다 나가 얇은 조각만 남았으면 움직임과 상관없이 나간 것으로 본다.
+    # 화면 끝에 붙은 박스는 움직임이 거의 없고 예측도 없을 때가 많다. 일찍 풀려도 드러나는 것은 그 조각 정도다.
+    if ((x1 <= mx or x2 >= shape[1] - mx) and w < sliver * h) or ((y1 <= my or y2 >= shape[0] - my) and h < sliver * w):
+        return True
+    if predicted is None:
+        return False
+    p1, q1, p2, q2 = predicted
+    # 화면 끝에 잘린 박스는 바깥 끝이 움직이지 않고 줄어들기만 하므로 중심이 움직인 방향을 본다.
+    # 서 있는 사람의 흔들림(몇 픽셀)은 무시하도록 move 비율 이상 움직였을 때만 본다.
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    px, py = (p1 + p2) / 2, (q1 + q2) / 2
+    dx, dy = shape[1] * move, shape[0] * move
+    return ((x1 <= mx and px < cx - dx) or (x2 >= shape[1] - mx and px > cx + dx)
+            or (y1 <= my and py < cy - dy) or (y2 >= shape[0] - my and py > cy + dy))
+
+
 def cover_masks(known, predicted):
     """놓친 사람을 가릴 자리: 마지막 위치와 예측 위치."""
     masks = [known.last.mask]
@@ -145,7 +172,7 @@ def shape_iou(a, b):
 class GapTracker:
     def __init__(self, max_gap=3, min_iou=0.15, max_distance=0.25, same_overlap=0.5,
                  high_conf=0.25, max_cover=1.5, background=None,
-                 cover_changes=False, change_diff=25, background_diff=25, background_changed=0.03, background_frames=5):
+                 cover_changes=False, edge_cover=None, edge_margin=0.02, edge_move=0.005, change_diff=25, background_diff=25, background_changed=0.03, background_frames=5):
         self.max_gap = max_gap
         self.min_iou = min_iou
         self.max_distance = max_distance        # 화면 대각선 대비 최대 이동 거리
@@ -153,6 +180,9 @@ class GapTracker:
         self.high_conf = high_conf              # 이 이상이면 무조건 가림
         self.max_cover = max_cover              # 놓친 사람을 가리는 최대 시간(초). 0이면 제한 없음
         self.cover_changes = cover_changes      # 마지막으로 잡힌 프레임과 달라진 곳도 가릴지
+        self.edge_cover = edge_cover            # 가장자리에서 사라진 사람을 가리는 시간(초). None이면 max_cover와 같음
+        self.edge_margin = edge_margin          # 화면 너비/높이 대비 이 안쪽이면 가장자리에 닿은 것
+        self.edge_move = edge_move              # 이 비율 이상 바깥으로 움직였을 때만 나가는 중 (서 있는 사람의 흔들림 무시)
         self.change_diff = change_diff          # 마지막으로 잡힌 프레임과 이보다 다르면 "달라진 곳"
         self.background = background            # 사람이 없는 방 사진 (BGR). 없으면 배경 비교를 안 함
         self.background_diff = background_diff  # 이보다 밝기/색이 다르면 "달라진 픽셀"
@@ -327,6 +357,10 @@ class GapTracker:
         남을 수 있어서 시간 제한이 꼭 필요하다.
         """
         if known.predicted is not None and outside(known.predicted, self.shape):
+            return True
+        # 가장자리에 닿은 채 그쪽으로 움직이다 사라졌으면 밖으로 나갔을 가능성이 높다
+        if (self.edge_cover is not None and item.time - known.since >= self.edge_cover
+                and leaving(known.last.box, known.predicted, self.shape, self.edge_margin, self.edge_move)):
             return True
         return self.max_cover > 0 and item.time - known.since >= self.max_cover
 

@@ -301,5 +301,22 @@ class NobodyAndFailures(unittest.TestCase):
         self.assertTrue((render(out, 0)[40:80, 20:40] == 40).all())
 
 
+    def test_leaving_edges(self):
+        from gap_tracking import leaving
+        shape = (360, 640)
+        # 네 가장자리 모두: 닿아 있고 그쪽으로 움직이면 나간 것
+        self.assertTrue(leaving((0, 100, 120, 300), (-20, 100, 100, 300), shape, 0.02))
+        self.assertTrue(leaving((520, 100, 640, 300), (540, 100, 660, 300), shape, 0.02))
+        self.assertTrue(leaving((200, 0, 400, 120), (200, -20, 400, 100), shape, 0.02))
+        self.assertTrue(leaving((200, 240, 400, 360), (200, 260, 400, 380), shape, 0.02))
+        # 가장자리에 서 있기만 하거나 안쪽으로 오면 유지
+        self.assertFalse(leaving((0, 100, 120, 300), (0, 100, 120, 300), shape, 0.02))
+        self.assertFalse(leaving((0, 100, 120, 300), (20, 100, 140, 300), shape, 0.02))
+        self.assertFalse(leaving((0, 100, 120, 300), None, shape, 0.02))
+        # 얇은 조각만 남았으면 예측이 없어도 나간 것
+        self.assertTrue(leaving((0, 100, 40, 400), None, shape, 0.02))
+        # 가장자리에 안 닿은 사람은 해당 없음
+        self.assertFalse(leaving((200, 100, 230, 300), None, shape, 0.02))
+
 if __name__ == "__main__":
     unittest.main()
