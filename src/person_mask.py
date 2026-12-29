@@ -89,6 +89,7 @@ def mask_people(
     mode: str = "solid",
     outline: bool = False,
     mosaic_block: int = 22,
+    copy_stats=None,
 ):
     """frame에서 사람 영역에 선택한 마스킹 모드를 적용한 새 프레임과 마스크(없으면 None)를 반환한다."""
     union = person_union_mask(frame.shape, result, dilate_px)
@@ -99,6 +100,7 @@ def mask_people(
         color=color,
         outline=outline,
         mosaic_block=mosaic_block,
+        copy_stats=copy_stats,
     )
     return out, union
 
@@ -179,7 +181,14 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--vault-tmp", default="/dev/shm/dontlookme",
                    help="잠그기 전 원본을 잠깐 두는 메모리 폴더")
     p.add_argument("--export", choices=["ncnn", "onnx"], help="모델 변환 후 종료")
+    p.add_argument("--research", choices=["profile", "reuse"])
+    p.add_argument("--loop-video", action="store_true")
     args = p.parse_args()
+    if args.loop_video and (not args.research or not Path(args.source).is_file()):
+        p.error("loop requires a local research video")
+    if args.research and (not args.log or not args.no_show or not args.single or
+                          not args.lan_mode or args.save or args.stream or args.vault or args.export):
+        p.error("research requires headless single LAN logging without output")
     if len(args.imgsz) > 2:
         p.error("--imgsz는 숫자 1개 또는 2개(세로 가로)")
     args.imgsz = args.imgsz[0] if len(args.imgsz) == 1 else tuple(args.imgsz)
@@ -241,6 +250,7 @@ def main() -> None:
                 mode=mask_mode,
                 outline=mask_outline,
                 mosaic_block=mosaic_block,
+                copy_stats=info if args.research else None,
             )
             t2 = time.perf_counter()
             speed = getattr(res, "speed", None) or {}
@@ -301,6 +311,8 @@ def main() -> None:
         cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
         cv2.setWindowProperty(WINDOW, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
 
+    if args.research and args.source == "picamera":
+        cap.profile_copy = True
     is_file = Path(args.source).is_file()
     frame_interval = 1.0 / args.fps if args.fps > 0 else 0.0
     last_shape = (args.height, args.width, 3)
@@ -336,16 +348,35 @@ def main() -> None:
     if args.log:
         Path(args.log).parent.mkdir(parents=True, exist_ok=True)
         log_file = open(args.log, "w", newline="", encoding="utf-8")
-        log_writer = csv.DictWriter(log_file, fieldnames=LOG_FIELDS)
+        extra = ["video_pass", "source_frame", "done_s", "maintenance", "camera_array_ms", "camera_array_bytes",
+                 "mask_copy_ms", "mask_copy_bytes", "view_copy_ms", "view_copy_bytes"]
+        log_writer = csv.DictWriter(log_file, fieldnames=LOG_FIELDS + (extra if args.research else []))
         log_writer.writeheader()
         sysmon = SysMonitor(interval=1.0)
         print(f"진단 로그 기록: {args.log}")
 
     n, t0, next_t = 0, time.perf_counter(), time.perf_counter()
+    video_pass = 1
+    source_frame = 0
+    expected_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) if args.loop_video else 0
+    if args.loop_video and expected_frames <= 0:
+        raise SystemExit("cannot verify video length")
+    if args.research:
+        Path(args.log).with_suffix(".clock").write_text(str(t0))
     try:
         while True:
             t_read0 = time.perf_counter()
             ok, frame = cap.read()
+            if not ok and args.loop_video:
+                if source_frame != expected_frames or not cap.set(cv2.CAP_PROP_POS_FRAMES, 0):
+                    raise RuntimeError("incomplete video or seek failed")
+                video_pass += 1
+                source_frame = 0
+                ok, frame = cap.read()
+                if not ok:
+                    raise RuntimeError("video restart failed")
+            if ok:
+                source_frame += 1
             t_cap = time.perf_counter()  # 이 프레임이 실제로 들어온 시각
             t_cap_ns = now_ns()
             meta = getattr(cap, "last_meta", {}) if ok else {}
@@ -375,7 +406,16 @@ def main() -> None:
             if lan:
                 maintenance = lan.maintenance()
                 if maintenance:
-                    view = out.copy()
+                    # Only the private masked result can be reused. Never mutate the input.
+                    if args.research == "reuse" and ok and not np.shares_memory(frame, out):
+                        view = out
+                    elif args.research:
+                        start_copy = time.perf_counter_ns()
+                        view = out.copy()
+                        info["view_copy_ms"] = (time.perf_counter_ns() - start_copy) / 1e6
+                        info["view_copy_bytes"] = view.nbytes
+                    else:
+                        view = out.copy()
                     label = f"MAINTENANCE  {info['status']}  {info.get('predict_ms', 0):.0f} ms"
                     cv2.putText(view, label, (8, 24), cv2.FONT_HERSHEY_SIMPLEX,
                                 0.55, (0, 220, 255), 2, cv2.LINE_AA)
@@ -458,6 +498,14 @@ def main() -> None:
                 }
                 for k, v in info.items():
                     row[k] = round(v, 2) if isinstance(v, float) and k.endswith("_ms") else v
+                if args.research:
+                    if is_file:
+                        row.update(video_pass=video_pass, source_frame=source_frame)
+                    row.update(done_s=t_out1 - t0, maintenance=int(maintenance),
+                               camera_array_ms=meta.get("camera_array_ms"),
+                               camera_array_bytes=meta.get("camera_array_bytes"))
+                    row.setdefault("view_copy_bytes", 0)
+                    row.setdefault("view_copy_ms", 0)
                 row.update(sysmon.sample())
                 log_writer.writerow(row)
 

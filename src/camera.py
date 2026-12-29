@@ -72,8 +72,15 @@ class PiCamera:
         try:
             req = self.cam.capture_request()
             try:
+                profile = getattr(self, "profile_copy", False)
+                if profile:
+                    start = time.perf_counter_ns()
                 frame = req.make_array("main")  # 복사본이라 release 후에도 안전
+                if profile:
+                    elapsed = time.perf_counter_ns() - start
                 self.last_meta = req.get_metadata()
+                if profile:
+                    self.last_meta.update(camera_array_ms=elapsed / 1e6, camera_array_bytes=frame.nbytes)
             finally:
                 req.release()
             return True, frame
