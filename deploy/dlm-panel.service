@@ -10,6 +10,7 @@ User=dontlookme
 Environment=DISPLAY=:0
 Environment=DLM_APP_DIR=/home/dontlookme/DONT_LOOK_ME
 Environment=DLM_MASK_CONFIG=/var/lib/dontlookme/mask_config.json
+Environment=DLM_WARP_MAP=/var/lib/dontlookme/warp_map.npz
 Nice=5
 # 화면을 쓰지 않는 설정(--no-show)이면 띄우지 않는다.
 ExecCondition=/usr/bin/grep -q "^DLM_OUTPUT=.*--fullscreen" /etc/default/dontlookme

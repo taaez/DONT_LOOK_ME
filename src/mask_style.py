@@ -35,6 +35,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "outline": False,
     "mosaic_block": 22,      # 픽셀 블록 크기 (MOSAIC_MIN~MOSAIC_MAX)
     "dilate": 12,            # 2026-12-28 평가로 8 -> 12
+    "warp_enabled": False,   # Tapo 화면 역왜곡 보정 ON/OFF
+    "warp_strength": 0.35,   # 캘리브레이션 맵 없을 때 방사형 핀쿠션 강도 (0.0~0.85)
 }
 
 
@@ -78,6 +80,15 @@ def normalize_config(raw: dict[str, Any] | None) -> dict[str, Any]:
     try:
         dilate = int(raw.get("dilate", cfg["dilate"]))
         cfg["dilate"] = max(0, min(24, dilate))
+    except (TypeError, ValueError):
+        pass
+
+    if "warp_enabled" in raw:
+        cfg["warp_enabled"] = bool(raw["warp_enabled"])
+
+    try:
+        ws = float(raw.get("warp_strength", cfg["warp_strength"]))
+        cfg["warp_strength"] = round(max(0.0, min(0.85, ws)), 2)
     except (TypeError, ValueError):
         pass
 

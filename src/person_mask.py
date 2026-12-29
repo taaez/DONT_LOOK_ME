@@ -33,6 +33,7 @@ import numpy as np
 from ultralytics import YOLO
 
 from camera import now_ns, open_source
+from display_warp import DisplayWarper
 from mask_style import VALID_MODES, apply_mask, load_mask_config
 from sysmon import SysMonitor
 
@@ -151,6 +152,12 @@ def parse_args() -> argparse.Namespace:
                    help="모자이크 블록 크기(픽셀, 16~48)")
     p.add_argument("--mask-outline", action="store_true", default=None,
                    help="불투명 채우기 시 사람 외곽선 강조 표시")
+    p.add_argument("--warp", action="store_true", default=None,
+                   help="Tapo 화면 역왜곡 보정 켜기 (기본: 설정 파일)")
+    p.add_argument("--warp-map", default=None,
+                   help="역왜곡 보정 맵(.npz) 경로 (기본: DLM_WARP_MAP 또는 기본 경로)")
+    p.add_argument("--warp-strength", type=float, default=None,
+                   help="보정 맵이 없을 때 방사형 핀쿠션 강도 (0.0~0.85, 기본: 설정 파일)")
     p.add_argument("--device", default=None, help="cpu, 0 등 (기본: 자동)")
     p.add_argument("--width", type=int, default=640, help="카메라 입력 가로")
     p.add_argument("--height", type=int, default=480, help="카메라 입력 세로")
@@ -215,6 +222,13 @@ def main() -> None:
         color = tuple(int(c) for c in cfg["color"])
     print(f"마스킹 설정: mode={mask_mode}, conf={conf}, dilate={dilate}, "
           f"color={color}, outline={mask_outline}, mosaic_block={mosaic_block}")
+    warp_enabled = cfg["warp_enabled"] if args.warp is None else True
+    warp_strength = cfg["warp_strength"] if args.warp_strength is None else args.warp_strength
+    if args.warp_map is not None or args.warp_strength is not None:
+        warp_enabled = True
+    warper = DisplayWarper(enabled=warp_enabled, map_path=args.warp_map, strength=warp_strength)
+    if warper.active:
+        print(f"화면 역왜곡 보정: {warper.description}")
     model = YOLO(args.weights, task="segment")
     # 첫 추론은 모델 준비 때문에 수백 ms 걸린다. 카메라 시작 전에 미리 한 번 돌려 둔다.
     try:
@@ -413,7 +427,7 @@ def main() -> None:
 
             quit_requested = False
             if not args.no_show:
-                cv2.imshow(WINDOW, view)
+                cv2.imshow(WINDOW, warper.apply(view))
                 quit_requested = (cv2.waitKey(1) & 0xFF) == ord("q")
             t_out1 = time.perf_counter()
             t_out_ns = now_ns()
