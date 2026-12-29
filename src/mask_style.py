@@ -34,7 +34,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "color": [40, 40, 40],   # BGR
     "outline": False,
     "mosaic_block": 22,      # 픽셀 블록 크기 (MOSAIC_MIN~MOSAIC_MAX)
-    "dilate": 12,            # 2026-12-28 평가로 8 -> 12
+    "dilate": 18,            # 2026-12-29 직전 마스크 합치기를 끄면서 12 -> 18
 }
 
 

@@ -4,6 +4,7 @@
 - max_gap 프레임 안에 돌아오면 앞뒤 마스크로 보간한다.
 - 안 돌아오면 [마지막 위치 + 예측 위치]를 최대 max_cover초까지 가린다.
   다시 잡히거나 예측 위치가 화면 밖으로 나가면 바로 지운다.
+- 놓친 자리를 다른 사람이 덮고 있으면 가려진 것으로 보고, 칠하지 않고 기억만 한다.
   cover_changes를 켜면 마지막으로 잡힌 프레임과 달라진 곳도 가린다 (기본은 꺼짐).
 - 가릴 사람이 없으면 원본을 그대로 낸다. 0명이라는 이유로 검은 화면을 내지 않는다.
 
@@ -54,6 +55,8 @@ class Known:
     reference: np.ndarray = None  # 마지막으로 검출된 프레임 (1/4 크기). 놓친 동안 바꾸지 않는다.
     moved: np.ndarray = None    # 그 프레임과 달라진 곳 (1/4 크기 bool)
     empty_count: int = 0        # 가린 자리가 빈 방과 같았던 연속 프레임 수
+    hidden: bool = False        # 다른 사람 뒤에 가려져 안 보이는 것으로 판정됨. 칠하지 않고 기억만 한다.
+    behind: set = field(default_factory=set)      # 놓친 동안 이 사람 자리와 맞닿아 있던, 화면에 보이는 사람들
 
 
 @dataclass(eq=False)
@@ -169,10 +172,17 @@ def shape_iou(a, b):
     return np.count_nonzero(moved & b.small) / union if union else 0.0
 
 
+def touching(a, b, gap=8):
+    """두 사람의 마스크가 겹치거나 gap 픽셀 안으로 붙어 있는지."""
+    k = 2 * max(gap // a.step, 1) + 1
+    near = cv2.dilate(a.small.astype(np.uint8), np.ones((k, k), np.uint8))
+    return bool((near[b.small] > 0).any())
+
+
 class GapTracker:
     def __init__(self, max_gap=3, min_iou=0.15, max_distance=0.25, same_overlap=0.5,
                  high_conf=0.25, max_cover=1.5, background=None,
-                 cover_changes=False, edge_cover=None, edge_margin=0.02, edge_move=0.005, change_diff=25, background_diff=25, background_changed=0.03, background_frames=5):
+                 cover_changes=False, edge_cover=None, edge_margin=0.02, edge_move=0.005, hidden_ratio=0.8, change_diff=25, background_diff=25, background_changed=0.03, background_frames=5):
         self.max_gap = max_gap
         self.min_iou = min_iou
         self.max_distance = max_distance        # 화면 대각선 대비 최대 이동 거리
@@ -183,6 +193,7 @@ class GapTracker:
         self.edge_cover = edge_cover            # 가장자리에서 사라진 사람을 가리는 시간(초). None이면 max_cover와 같음
         self.edge_margin = edge_margin          # 화면 너비/높이 대비 이 안쪽이면 가장자리에 닿은 것
         self.edge_move = edge_move              # 이 비율 이상 바깥으로 움직였을 때만 나가는 중 (서 있는 사람의 흔들림 무시)
+        self.hidden_ratio = hidden_ratio        # 놓친 자리가 이만큼 다른 사람에게 덮이면 가려진 것. 0이면 끔
         self.change_diff = change_diff          # 마지막으로 잡힌 프레임과 이보다 다르면 "달라진 곳"
         self.background = background            # 사람이 없는 방 사진 (BGR). 없으면 배경 비교를 안 함
         self.background_diff = background_diff  # 이보다 밝기/색이 다르면 "달라진 픽셀"
@@ -223,6 +234,7 @@ class GapTracker:
         links, newcomers = self._link(item.people) if analyzed else ({}, [])
         for known, person in links.items():
             self._found(known, person, item)
+        newcomers = self._reappeared(newcomers, links, item)
         for known in list(self.known):
             if known in links:
                 continue
@@ -298,6 +310,28 @@ class GapTracker:
                 return None
         return min((1 - iou) + min(distance, 1), 1.9) - (0.1 if same_id else 0)
 
+    def _reappeared(self, newcomers, links, item):
+        """다른 사람 뒤에 숨었다가 나온 사람을 놓친 기억과 잇는다. 남은 새 사람 목록을 돌려준다.
+
+        뒤로 지나간 사람은 반대편에서 새 번호로 나오므로 자리와 번호로는 이어지지 않고,
+        옛 자리에 가림이 남아 사람이 하나 더 있는 것처럼 보인다.
+        놓친 동안 맞닿아 있던 바로 그 사람 옆에서 새 사람이 나타났을 때만 같은 사람으로 본다.
+        """
+        lost = [k for k in self.known if k not in links]
+        for known in lost:
+            known.behind.update(k for k in links if touching(known.last, k.last))
+        rest = []
+        for person in newcomers:
+            found = [k for k in lost if any(b in links and touching(b.last, person) for b in k.behind)]
+            if not found or self._duplicate(person):
+                rest.append(person)
+                continue
+            known = min(found, key=lambda k: np.linalg.norm(k.last.center - person.center))
+            lost.remove(known)
+            links[known] = person
+            self._found(known, person, item)
+        return rest
+
     # ---- 사람별 상태 ----
     def _found(self, known, person, item):
         item.add([person.mask], DETECTED)
@@ -319,6 +353,8 @@ class GapTracker:
         known.last, known.number, known.time, known.since = person, item.number, item.time, item.time
         known.missed, known.predicted, known.empty_count = 0, None, 0
         known.reference, known.moved = item.small, None
+        known.behind.clear()
+        known.hidden = False
 
     @staticmethod
     def _same_id(known, item):
@@ -337,6 +373,8 @@ class GapTracker:
         predicted = item.predictions.get(known.last.track_id)
         if predicted is not None and np.isfinite(predicted).all():
             known.predicted = np.asarray(predicted, float)
+        if analyzed and known.missed <= self.max_gap + 1 and self._occluded(known, item):
+            known.hidden = True
         if known.missed <= self.max_gap:
             if not hold:    # 유지 화면에는 마스크가 필요 없다
                 item.waiting[known] = known.predicted
@@ -345,10 +383,32 @@ class GapTracker:
         for waiting in self.pending:
             if known in waiting.waiting:
                 waiting.add(self._cover(known, waiting.waiting.pop(known), waiting), COVERED)
+        if known.hidden and not (analyzed and self._gone(known, item)):
+            return      # 가려진 사람은 앞사람의 가림이 이미 덮고 있다. 옛 자리를 칠하면 앞사람이 비킨 뒤 가짜 사람이 남는다.
         if analyzed and self._gone(known, item):
             self.known.remove(known)    # 이번 프레임부터 바로 가림을 지운다
         elif not hold:
             item.add(self._cover(known, known.predicted, item), COVERED)
+
+    def _occluded(self, known, item, reach=0.019):
+        """놓친 자리의 대부분을 지금 보이는 사람이 덮고 있는지. 그러면 YOLO가 놓친 게 아니라 가려진 것으로 본다.
+
+        옆에 서 있거나 절반쯤 가려진 사람을 놓친 경우에는 자리가 덮이지 않으므로 지금처럼 계속 가린다.
+        사라진 직후(max_gap + 1 프레임)에만 본다. 한참 뒤에 다른 사람이 그 앞을 지나가는 것과 구분하려는 것이다.
+        """
+        if self.hidden_ratio <= 0:
+            return False
+        seen = np.zeros_like(known.last.small, np.uint8)
+        for person in item.people:
+            if person.score >= self.high_conf:
+                seen |= person.small.astype(np.uint8)
+        k = 2 * int(reach * self.shape[1] / known.last.step) + 1
+        seen = cv2.dilate(seen, np.ones((k, k), np.uint8)) > 0
+        spots = [known.last.small]
+        if known.predicted is not None:
+            spots.append(shift(known.last.small,
+                               (box_center(known.predicted) - box_center(known.last.box)) / known.last.step))
+        return all(np.count_nonzero(s & seen) >= self.hidden_ratio * np.count_nonzero(s) for s in spots) and bool(seen.any())
 
     def _gone(self, known, item):
         """예측 위치가 화면 밖이면 나간 것으로 본다. 그 밖에는 max_cover초까지만 가린다.
@@ -361,6 +421,10 @@ class GapTracker:
         # 가장자리에 닿은 채 그쪽으로 움직이다 사라졌으면 밖으로 나갔을 가능성이 높다
         if (self.edge_cover is not None and item.time - known.since >= self.edge_cover
                 and leaving(known.last.box, known.predicted, self.shape, self.edge_margin, self.edge_move)):
+            return True
+        # 번호도 못 받은 약한 조각(팔 등)이 마지막 모습이면 같은 사람이 다시 잡혀도 알아볼 수 없다.
+        # 오래 두면 조각 모양 가림이 떠 있게 되므로 보간 구간(max_gap)까지만 기억한다.
+        if known.last.track_id is None and known.last.score < self.high_conf:
             return True
         return self.max_cover > 0 and item.time - known.since >= self.max_cover
 
@@ -393,6 +457,12 @@ class GapTracker:
         for waiting in self.pending:
             waiting.add([person.mask], DETECTED if waiting is item else TRACKED)
         # 한 사람이 두 번 검출된 경우: 가리기는 하되 따로 기억하지는 않는다. 기억하면 곧 놓친 사람이 되어 잔상이 남는다.
+        if self._duplicate(person):
+            return
+        self.known.append(Known(person, item.number, item.time, since=item.time, reference=item.small))
+
+    def _duplicate(self, person):
+        """지금 보이는 사람들과 거의 겹치는 검출인지 (한 사람이 두 번 검출된 경우)."""
         # 두 사람을 한 덩어리로 잡은 검출도 있으므로, 지금 보이는 사람들을 모두 합친 자리와도 비교한다.
         area = np.count_nonzero(person.small)
         together = np.zeros_like(person.small)
@@ -401,11 +471,9 @@ class GapTracker:
                 continue
             both = np.count_nonzero(person.small & known.last.small)
             if both >= 0.8 * max(min(area, np.count_nonzero(known.last.small)), 1):
-                return
+                return True
             together |= known.last.small
-        if np.count_nonzero(person.small & together) >= 0.8 * max(area, 1):
-            return
-        self.known.append(Known(person, item.number, item.time, since=item.time, reference=item.small))
+        return np.count_nonzero(person.small & together) >= 0.8 * max(area, 1)
 
     # ---- 가림 해제 ----
     def _release(self, item):

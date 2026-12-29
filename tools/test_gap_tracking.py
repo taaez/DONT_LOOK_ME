@@ -301,6 +301,56 @@ class NobodyAndFailures(unittest.TestCase):
         self.assertTrue((render(out, 0)[40:80, 20:40] == 40).all())
 
 
+    def test_weak_fragment_without_id_is_forgotten_after_max_gap(self):
+        """번호 없는 약한 조각이 기존 기억을 덮어써도 max_cover까지 남지 않는다."""
+        tracker = GapTracker()
+        out = push_all(tracker, [frame(1, person(40, track_id=1)), frame(2, person(41, score=0.11))]
+                       + [frame(n) for n in range(3, 8)])
+        self.assertTrue(hidden(out[4], 41))
+        self.assertEqual(tracker.known, [])
+        self.assertFalse(hidden(out[-1], 41))
+
+    def test_person_who_passed_behind_someone_leaves_no_ghost(self):
+        """앞사람 왼쪽에서 사라져 오른쪽에서 새 번호로 나오면 왼쪽 가림을 바로 지운다."""
+        front = lambda: person(40, track_id=1, w=20)
+        tracker = GapTracker()
+        out = push_all(tracker, [frame(1, front(), person(30, track_id=2))]
+                       + [frame(n, front()) for n in range(2, 8)]
+                       + [frame(8, front(), person(60, track_id=3))])
+        self.assertTrue(hidden(out[-2], 30))
+        self.assertFalse(hidden(out[-1], 30))
+        self.assertTrue(hidden(out[-1], 60))
+        self.assertEqual(len(tracker.known), 2)
+
+    def test_person_covered_by_someone_is_not_painted_after_they_move(self):
+        """앞사람에게 덮여 사라졌으면 앞사람이 비킨 뒤 옛 자리를 칠하지 않는다. 기억은 남겨 다시 잇는다."""
+        tracker = GapTracker()
+        out = push_all(tracker, [frame(1, person(48, track_id=1, w=20), person(38, track_id=2))]
+                       + [frame(n, person(36, track_id=1, w=20)) for n in range(2, 6)]
+                       + [frame(n, person(10, track_id=1, w=20)) for n in range(6, 9)])
+        self.assertFalse(render(out[-1], 0)[20:40, 36:60].min() == 40)
+        self.assertEqual(len(tracker.known), 2)
+
+    def test_half_covered_person_missed_by_yolo_stays_painted(self):
+        out = push_all(GapTracker(), [frame(1, person(45, track_id=1, w=20), person(35, track_id=2))]
+                       + [frame(n, person(40, track_id=1, w=20)) for n in range(2, 8)])
+        self.assertTrue(hidden(out[-1], 35))
+
+    def test_newcomer_elsewhere_does_not_release_the_hidden_person(self):
+        """앞사람과 떨어진 곳에 나타난 사람은 숨은 사람이 아니므로 가림을 유지한다."""
+        front = lambda: person(40, track_id=1, w=20)
+        out = push_all(GapTracker(), [frame(1, front(), person(30, track_id=2))]
+                       + [frame(n, front()) for n in range(2, 8)]
+                       + [frame(8, front(), person(85, track_id=3))])
+        self.assertTrue(hidden(out[-1], 30) and hidden(out[-1], 85))
+
+    def test_duplicate_of_front_person_does_not_release_the_hidden_person(self):
+        front = lambda: person(40, track_id=1, w=20)
+        out = push_all(GapTracker(), [frame(1, front(), person(30, track_id=2))]
+                       + [frame(n, front()) for n in range(2, 8)]
+                       + [frame(8, front(), person(41, track_id=3, w=12))])
+        self.assertTrue(hidden(out[-1], 30))
+
     def test_leaving_edges(self):
         from gap_tracking import leaving
         shape = (360, 640)

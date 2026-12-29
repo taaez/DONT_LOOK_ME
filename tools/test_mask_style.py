@@ -43,7 +43,7 @@ class MaskStyleTest(unittest.TestCase):
             self.assertTrue(loaded["outline"])
             self.assertEqual(loaded["mosaic_block"], 48)
             self.assertEqual(normalize_config({"mosaic_block": 8})["mosaic_block"], 16)
-            self.assertEqual(DEFAULT_CONFIG["dilate"], 12)
+            self.assertEqual(DEFAULT_CONFIG["dilate"], 18)
             self.assertNotIn("conf", loaded)
             self.assertEqual(loaded["dilate"], 0)
 

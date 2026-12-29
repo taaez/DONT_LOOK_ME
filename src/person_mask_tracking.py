@@ -220,8 +220,8 @@ def parse_args():
     p.add_argument("--conf", type=float, default=0.25, help="이 이상이면 무조건 가림")
     p.add_argument("--mask-threshold", type=float, default=0.5,
                    help="마스크 확률 기준. 낮추면 경계와 작은 조각(손, 얼굴)까지 더 칠함 (ultralytics 기본 0.5)")
-    p.add_argument("--nms-iou", type=float, default=0.9,
-                   help="겹친 상자 정리 기준. 높을수록 많이 겹친 두 사람을 둘 다 남긴다 (ultralytics 기본 0.7)")
+    p.add_argument("--nms-iou", type=float, default=0.7,
+                   help="겹친 상자 정리 기준 (ultralytics 기본 0.7). 0.9로 올려도 노출은 거의 같고 중복 검출만 늘었다")
     p.add_argument("--low-conf", type=float, default=0.1, help="이 이상이면 기존 사람과 이어질 때만 가림")
     p.add_argument("--fps", type=int, default=15)
     p.add_argument("--width", type=int, default=640)
@@ -241,14 +241,14 @@ def parse_args():
                    help="놓친 동안 마지막으로 잡힌 프레임과 달라진 곳도 가림 (노출은 줄고 과다 가림은 늘어남)")
     p.add_argument("--reopen-delay", type=float, default=3, help="카메라를 다시 여는 간격(초)")
     p.add_argument("--dilate", type=int, default=None,
-                   help="마스크 경계를 넓히는 픽셀 (기본: 설정 파일, 없으면 12. 2026-12-28 평가로 8 -> 12)")
+                   help="마스크 경계를 넓히는 픽셀 (기본: 설정 파일, 없으면 18. docs/1229_트래킹_수정.md 참고)")
     p.add_argument("--mask-config", default=None,
                    help="정비모드 제어패널 설정 JSON (기본: DLM_MASK_CONFIG 또는 기본 경로)")
     p.add_argument("--mask-mode", choices=VALID_MODES, default=None, help="solid(단색) / mosaic(모자이크). 기본: 설정 파일")
     p.add_argument("--mosaic-block", type=int, default=None, help="모자이크 블록 크기(px). 기본: 설정 파일")
     p.add_argument("--mask-outline", action="store_true", default=None, help="단색일 때 외곽선 표시. 기본: 설정 파일")
     p.add_argument("--color", default=None, help="가림 색 B,G,R. 기본: 설정 파일 (40,40,40)")
-    p.add_argument("--hold-mask", type=float, default=0.15, metavar="SEC",
+    p.add_argument("--hold-mask", type=float, default=0.0, metavar="SEC",
                    help="최근 SEC초의 가림 영역을 합쳐 칠함 (얼굴/손 깜빡임 방지). 0이면 끔")
     p.add_argument("--group-fill", action="store_true",
                    help="실험(비추천): 사람 마스크 2개 이상이 붙은 덩어리를 볼록 껍질로 채움. 겹친 사람이 한 덩어리로 보임")

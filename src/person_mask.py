@@ -141,7 +141,7 @@ def parse_args() -> argparse.Namespace:
                    help="YOLO 입력 크기. 숫자 1개(정사각형) 또는 2개(세로 가로, 예: 224 384). 라즈베리파이는 320~416 권장")
     p.add_argument("--conf", type=float, default=None,
                    help="낮출수록 놓치는 사람이 줄고 오검출이 늘어난다 (기본 0.25. 제어패널에서는 바꾸지 않는다)")
-    p.add_argument("--dilate", type=int, default=None, help="마스크 경계 확장 픽셀 (기본: 설정 파일 또는 12)")
+    p.add_argument("--dilate", type=int, default=None, help="마스크 경계 확장 픽셀 (기본: 설정 파일 또는 18)")
     p.add_argument("--color", default=None, help="가림 색 B,G,R (기본: 설정 파일 또는 40,40,40)")
     p.add_argument("--mask-config", default=None,
                    help="정비모드 제어패널 설정 JSON 경로 (기본: DLM_MASK_CONFIG 또는 기본 경로)")
