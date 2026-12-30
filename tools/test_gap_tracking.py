@@ -351,6 +351,14 @@ class NobodyAndFailures(unittest.TestCase):
                        + [frame(8, front(), person(41, track_id=3, w=12))])
         self.assertTrue(hidden(out[-1], 30))
 
+    def test_just_missed_neighbour_is_not_handed_to_a_newcomer(self):
+        """옆에 붙어 선 사람을 한 프레임 놓친 순간 반대편에 새 사람이 나타나도, 놓친 사람의 가림을 넘기지 않는다."""
+        a = lambda: person(20, track_id=1, w=20)
+        out = push_all(GapTracker(), [frame(n, a(), person(41, track_id=2), at=(20, 30, 41)) for n in (1, 2)]
+                       + [frame(n, a(), person(5, track_id=3), at=(5, 20, 30, 41)) for n in range(3, 12)])
+        self.assertTrue(all(hidden(f, 41) for f in out))
+        self.assertTrue(hidden(out[-1], 5))
+
     def test_leaving_edges(self):
         from gap_tracking import leaving
         shape = (360, 640)

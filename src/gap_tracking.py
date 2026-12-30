@@ -322,7 +322,10 @@ class GapTracker:
             known.behind.update(k for k in links if touching(known.last, k.last))
         rest = []
         for person in newcomers:
-            found = [k for k in lost if any(b in links and touching(b.last, person) for b in k.behind)]
+            # 숨었다고 볼 근거가 있는 사람만 잇는다: 앞사람에게 덮였다고 판정됐거나, max_gap 프레임 넘게 안 보였거나.
+            # 방금 한 프레임 놓친 옆사람까지 이으면, 그 자리에 그대로 서 있는데도 가림이 새 사람에게 넘어가 드러난다.
+            found = [k for k in lost if (k.hidden or k.missed >= self.max_gap)
+                     and any(b in links and touching(b.last, person) for b in k.behind)]
             if not found or self._duplicate(person):
                 rest.append(person)
                 continue
