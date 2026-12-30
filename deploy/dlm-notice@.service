@@ -1,0 +1,17 @@
+# 모드 전환 안내 화면. dlm-mode.sh가 dlm-notice@operation 또는 dlm-notice@maintenance로 켠다.
+# 이 화면이 실패해도 마스킹 전환에는 영향을 주지 않는다.
+[Unit]
+Description=DONT LOOK ME mode notice (%i)
+# 부팅 직후 화면이 준비되기 전에 실패하면 다시 시도한다.
+StartLimitIntervalSec=60
+StartLimitBurst=15
+
+[Service]
+User=dontlookme
+Environment=DISPLAY=:0
+Nice=10
+# 화면을 쓰지 않는 설정(--no-show)이면 띄우지 않는다.
+ExecCondition=/usr/bin/grep -q "^DLM_OUTPUT=.*--fullscreen" /etc/default/dontlookme
+ExecStart=/home/dontlookme/DONT_LOOK_ME/.venv/bin/python /usr/local/lib/dlm/dlm_notice.py %i
+Restart=on-failure
+RestartSec=2

@@ -32,6 +32,14 @@ class PiCamera:
         from picamera2 import Picamera2  # 라즈베리파이에서만 필요
 
         self.cam = Picamera2()
+        try:
+            self._start(width, height, fps, low_latency, autofocus)
+        except Exception:
+            self.cam.close()  # 설정에 실패해도 닫아야 카메라를 다시 열 수 있다
+            raise
+        self.last_meta = {}
+
+    def _start(self, width, height, fps, low_latency, autofocus) -> None:
         # 주의: Picamera2(libcamera) 포맷 이름은 직관과 반대다.
         #   "RGB888" -> 배열이 [B, G, R] 순서 (OpenCV가 기대하는 순서)
         #   "BGR888" -> 배열이 [R, G, B] 순서 (빨강/파랑이 뒤바뀜)
@@ -55,7 +63,6 @@ class PiCamera:
         # (2026-11-13 Pi 실측: AF 끔 선명도 28.6 -> 연속 AF 150.7)
         if autofocus and "AfMode" in self.cam.camera_controls:
             self.cam.set_controls({"AfMode": 2})  # 2 = Continuous
-        self.last_meta = {}
 
     def isOpened(self) -> bool:
         return True
@@ -65,8 +72,15 @@ class PiCamera:
         try:
             req = self.cam.capture_request()
             try:
+                profile = getattr(self, "profile_copy", False)
+                if profile:
+                    start = time.perf_counter_ns()
                 frame = req.make_array("main")  # 복사본이라 release 후에도 안전
+                if profile:
+                    elapsed = time.perf_counter_ns() - start
                 self.last_meta = req.get_metadata()
+                if profile:
+                    self.last_meta.update(camera_array_ms=elapsed / 1e6, camera_array_bytes=frame.nbytes)
             finally:
                 req.release()
             return True, frame
@@ -78,8 +92,10 @@ class PiCamera:
         return 0.0
 
     def release(self) -> None:
-        self.cam.stop()
-        self.cam.close()
+        try:
+            self.cam.stop()
+        finally:
+            self.cam.close()  # stop이 실패해도 닫아야 카메라를 다시 열 수 있다
 
 
 def open_source(source: str, width: int, height: int, fps: int, low_latency: bool = False,

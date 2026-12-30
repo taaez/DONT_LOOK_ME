@@ -33,6 +33,7 @@ import numpy as np
 from ultralytics import YOLO
 
 from camera import now_ns, open_source
+from mask_style import VALID_MODES, apply_mask, load_mask_config
 from sysmon import SysMonitor
 
 DEFAULT_WEIGHTS = Path(__file__).resolve().parent.parent / "weights" / "yolov8n-seg.pt"
@@ -79,12 +80,28 @@ def person_union_mask(shape, result, dilate_px: int):
     return union
 
 
-def mask_people(frame: np.ndarray, result, color: tuple, dilate_px: int):
-    """frame에서 사람 영역을 color로 채운 새 프레임과, 사용한 마스크(없으면 None)를 반환한다."""
-    out = frame.copy()
+def mask_people(
+    frame: np.ndarray,
+    result,
+    color: tuple,
+    dilate_px: int,
+    *,
+    mode: str = "solid",
+    outline: bool = False,
+    mosaic_block: int = 22,
+    copy_stats=None,
+):
+    """frame에서 사람 영역에 선택한 마스킹 모드를 적용한 새 프레임과 마스크(없으면 None)를 반환한다."""
     union = person_union_mask(frame.shape, result, dilate_px)
-    if union is not None:
-        out[union > 0] = color
+    out = apply_mask(
+        frame,
+        union,
+        mode=mode,
+        color=color,
+        outline=outline,
+        mosaic_block=mosaic_block,
+        copy_stats=copy_stats,
+    )
     return out, union
 
 
@@ -97,6 +114,16 @@ def side_by_side(original: np.ndarray, masked: np.ndarray, max_width: int) -> np
         scale = max_width / view.shape[1]
         view = cv2.resize(view, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     return view
+
+
+def draw_rec(view: np.ndarray, status: str) -> None:
+    """오른쪽 아래에 원본 보관 상태를 표시한다."""
+    text = f"REC {status}"
+    color = {"OK": (0, 200, 0), "WAIT": (0, 200, 255)}.get(status, (0, 0, 255))
+    (w, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
+    pos = (view.shape[1] - w - 10, view.shape[0] - 12)
+    cv2.putText(view, text, pos, cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4, cv2.LINE_AA)
+    cv2.putText(view, text, pos, cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2, cv2.LINE_AA)
 
 
 def export_model(args: argparse.Namespace) -> None:
@@ -112,11 +139,20 @@ def parse_args() -> argparse.Namespace:
                    help="웹캠 번호, 'picamera', 영상/이미지 경로, 스트림 주소(http://, rtsp://)")
     p.add_argument("--weights", default=str(DEFAULT_WEIGHTS),
                    help=".pt / ncnn 모델 폴더 / .onnx")
-    p.add_argument("--imgsz", type=int, default=640, help="라즈베리파이는 320~416 권장")
-    p.add_argument("--conf", type=float, default=0.25,
-                   help="낮출수록 놓치는 사람이 줄고 오검출이 늘어난다 (가림 용도라 낮게 시작)")
-    p.add_argument("--dilate", type=int, default=8, help="마스크 경계 확장 픽셀")
-    p.add_argument("--color", default="40,40,40", help="가림 색 B,G,R")
+    p.add_argument("--imgsz", type=int, nargs="+", default=[640],
+                   help="YOLO 입력 크기. 숫자 1개(정사각형) 또는 2개(세로 가로, 예: 224 384). 라즈베리파이는 320~416 권장")
+    p.add_argument("--conf", type=float, default=None,
+                   help="낮출수록 놓치는 사람이 줄고 오검출이 늘어난다 (기본 0.25. 제어패널에서는 바꾸지 않는다)")
+    p.add_argument("--dilate", type=int, default=None, help="마스크 경계 확장 픽셀 (기본: 설정 파일 또는 12)")
+    p.add_argument("--color", default=None, help="가림 색 B,G,R (기본: 설정 파일 또는 40,40,40)")
+    p.add_argument("--mask-config", default=None,
+                   help="정비모드 제어패널 설정 JSON 경로 (기본: DLM_MASK_CONFIG 또는 기본 경로)")
+    p.add_argument("--mask-mode", choices=VALID_MODES, default=None,
+                   help="마스킹 표현 모드: solid(불투명 채우기) / mosaic(모자이크)")
+    p.add_argument("--mosaic-block", type=int, default=None,
+                   help="모자이크 블록 크기(픽셀, 16~48)")
+    p.add_argument("--mask-outline", action="store_true", default=None,
+                   help="불투명 채우기 시 사람 외곽선 강조 표시")
     p.add_argument("--device", default=None, help="cpu, 0 등 (기본: 자동)")
     p.add_argument("--width", type=int, default=640, help="카메라 입력 가로")
     p.add_argument("--height", type=int, default=480, help="카메라 입력 세로")
@@ -134,8 +170,29 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--no-af", action="store_true", help="Camera Module 3 연속 자동초점 끄기")
     p.add_argument("--stream", type=int, default=0, metavar="PORT",
                    help="브라우저 실시간 화면 포트 (예: 8000 -> http://<파이주소>:8000). 0이면 끔")
+    p.add_argument("--vault", default=None, metavar="FOLDER",
+                   help="원본을 1분 단위로 잠가서 보관할 폴더 (예: ~/vault)")
+    p.add_argument("--vault-keys", default=str(Path.home() / "vault_keys.txt"),
+                   help="잠그는 열쇠(age1...)가 적힌 파일. 한 줄에 하나, 여러 개 가능")
+    p.add_argument("--vault-hours", type=float, default=24, help="보관 시간. 지나면 자동 삭제")
+    p.add_argument("--vault-segment", type=float, default=60, help="파일 하나의 길이(초)")
+    p.add_argument("--vault-fps", type=float, default=None,
+                   help="보관 영상의 FPS (기본: --fps와 같음). 낮추면 CPU와 용량이 준다")
+    p.add_argument("--vault-tmp", default="/dev/shm/dontlookme",
+                   help="잠그기 전 원본을 잠깐 두는 메모리 폴더")
     p.add_argument("--export", choices=["ncnn", "onnx"], help="모델 변환 후 종료")
-    return p.parse_args()
+    p.add_argument("--research", choices=["profile", "reuse"])
+    p.add_argument("--loop-video", action="store_true")
+    args = p.parse_args()
+    if args.loop_video and (not args.research or not Path(args.source).is_file()):
+        p.error("loop requires a local research video")
+    if args.research and (not args.log or not args.no_show or not args.single or
+                          not args.lan_mode or args.save or args.stream or args.vault or args.export):
+        p.error("research requires headless single LAN logging without output")
+    if len(args.imgsz) > 2:
+        p.error("--imgsz는 숫자 1개 또는 2개(세로 가로)")
+    args.imgsz = args.imgsz[0] if len(args.imgsz) == 1 else tuple(args.imgsz)
+    return args
 
 
 def _stop(*_):
@@ -155,7 +212,18 @@ def main() -> None:
         export_model(args)
         return
 
-    color = tuple(int(c) for c in args.color.split(","))
+    cfg = load_mask_config(args.mask_config)
+    mask_mode = args.mask_mode if args.mask_mode is not None else cfg["mode"]
+    mosaic_block = args.mosaic_block if args.mosaic_block is not None else cfg["mosaic_block"]
+    mask_outline = args.mask_outline if args.mask_outline is not None else cfg["outline"]
+    conf = args.conf if args.conf is not None else 0.25
+    dilate = args.dilate if args.dilate is not None else cfg["dilate"]
+    if args.color is not None:
+        color = tuple(int(c) for c in args.color.split(","))
+    else:
+        color = tuple(int(c) for c in cfg["color"])
+    print(f"마스킹 설정: mode={mask_mode}, conf={conf}, dilate={dilate}, "
+          f"color={color}, outline={mask_outline}, mosaic_block={mosaic_block}")
     model = YOLO(args.weights, task="segment")
     # 첫 추론은 모델 준비 때문에 수백 ms 걸린다. 카메라 시작 전에 미리 한 번 돌려 둔다.
     try:
@@ -171,10 +239,19 @@ def main() -> None:
         info = {"status": "ok"}
         try:
             t0 = time.perf_counter()
-            res = model.predict(frame, imgsz=args.imgsz, conf=args.conf, classes=[PERSON_CLASS],
+            res = model.predict(frame, imgsz=args.imgsz, conf=conf, classes=[PERSON_CLASS],
                                 device=args.device, verbose=False)[0]
             t1 = time.perf_counter()
-            out, union = mask_people(frame, res, color, args.dilate)
+            out, union = mask_people(
+                frame,
+                res,
+                color,
+                dilate,
+                mode=mask_mode,
+                outline=mask_outline,
+                mosaic_block=mosaic_block,
+                copy_stats=info if args.research else None,
+            )
             t2 = time.perf_counter()
             speed = getattr(res, "speed", None) or {}
             confs = res.boxes.conf.tolist() if res.boxes is not None else []
@@ -212,6 +289,16 @@ def main() -> None:
     if not cap.isOpened():
         raise SystemExit(f"소스를 열 수 없음: {args.source}")
 
+    vault = None
+    if args.vault:
+        from vault import RawVault
+        vault = RawVault(Path(args.vault).expanduser(), Path(args.vault_keys).expanduser(),
+                         hours=args.vault_hours, segment=args.vault_segment,
+                         fps=args.vault_fps or (args.fps if args.fps > 0 else 15), tmp=args.vault_tmp)
+        if args.save or args.stream or not args.single:
+            print("[주의] --save, --stream, 분할 화면은 잠기지 않은 원본을 내보낼 수 있다. "
+                  "실제 장치에서는 --single만 쓸 것")
+
     streamer = None
     if args.stream and not lan:
         from stream import MJPEGStreamer
@@ -224,6 +311,8 @@ def main() -> None:
         cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
         cv2.setWindowProperty(WINDOW, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
 
+    if args.research and args.source == "picamera":
+        cap.profile_copy = True
     is_file = Path(args.source).is_file()
     frame_interval = 1.0 / args.fps if args.fps > 0 else 0.0
     last_shape = (args.height, args.width, 3)
@@ -259,16 +348,35 @@ def main() -> None:
     if args.log:
         Path(args.log).parent.mkdir(parents=True, exist_ok=True)
         log_file = open(args.log, "w", newline="", encoding="utf-8")
-        log_writer = csv.DictWriter(log_file, fieldnames=LOG_FIELDS)
+        extra = ["video_pass", "source_frame", "done_s", "maintenance", "camera_array_ms", "camera_array_bytes",
+                 "mask_copy_ms", "mask_copy_bytes", "view_copy_ms", "view_copy_bytes"]
+        log_writer = csv.DictWriter(log_file, fieldnames=LOG_FIELDS + (extra if args.research else []))
         log_writer.writeheader()
         sysmon = SysMonitor(interval=1.0)
         print(f"진단 로그 기록: {args.log}")
 
     n, t0, next_t = 0, time.perf_counter(), time.perf_counter()
+    video_pass = 1
+    source_frame = 0
+    expected_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) if args.loop_video else 0
+    if args.loop_video and expected_frames <= 0:
+        raise SystemExit("cannot verify video length")
+    if args.research:
+        Path(args.log).with_suffix(".clock").write_text(str(t0))
     try:
         while True:
             t_read0 = time.perf_counter()
             ok, frame = cap.read()
+            if not ok and args.loop_video:
+                if source_frame != expected_frames or not cap.set(cv2.CAP_PROP_POS_FRAMES, 0):
+                    raise RuntimeError("incomplete video or seek failed")
+                video_pass += 1
+                source_frame = 0
+                ok, frame = cap.read()
+                if not ok:
+                    raise RuntimeError("video restart failed")
+            if ok:
+                source_frame += 1
             t_cap = time.perf_counter()  # 이 프레임이 실제로 들어온 시각
             t_cap_ns = now_ns()
             meta = getattr(cap, "last_meta", {}) if ok else {}
@@ -281,15 +389,33 @@ def main() -> None:
                 out, info = frame, {"status": "read_fail"}
             else:
                 last_shape = frame.shape
+                if vault:
+                    vault.push(frame)
                 out, info = process(frame)
 
             t_out0 = time.perf_counter()
             view = out if args.single else side_by_side(frame, out, args.view_width)
+            if not args.single:
+                # 개발용 분할 화면에만: 진단 로그(t_s, frame)와 녹화 영상을 맞춰 보기 위한 표시
+                label = f"t={t_cap - t0:6.1f}s  #{n + 1}  persons={info.get('n_person', '-')}"
+                cv2.putText(view, label, (10, view.shape[0] - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                            (0, 0, 0), 4, cv2.LINE_AA)
+                cv2.putText(view, label, (10, view.shape[0] - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                            (0, 255, 255), 1, cv2.LINE_AA)
 
             if lan:
                 maintenance = lan.maintenance()
                 if maintenance:
-                    view = out.copy()
+                    # Only the private masked result can be reused. Never mutate the input.
+                    if args.research == "reuse" and ok and not np.shares_memory(frame, out):
+                        view = out
+                    elif args.research:
+                        start_copy = time.perf_counter_ns()
+                        view = out.copy()
+                        info["view_copy_ms"] = (time.perf_counter_ns() - start_copy) / 1e6
+                        info["view_copy_bytes"] = view.nbytes
+                    else:
+                        view = out.copy()
                     label = f"MAINTENANCE  {info['status']}  {info.get('predict_ms', 0):.0f} ms"
                     cv2.putText(view, label, (8, 24), cv2.FONT_HERSHEY_SIMPLEX,
                                 0.55, (0, 220, 255), 2, cv2.LINE_AA)
@@ -303,6 +429,9 @@ def main() -> None:
                 elif not maintenance and streamer:
                     streamer.close()
                     streamer = None
+
+            if vault:
+                draw_rec(view, vault.status())
 
             if args.save and writer is None:
                 h, w = view.shape[:2]
@@ -369,6 +498,14 @@ def main() -> None:
                 }
                 for k, v in info.items():
                     row[k] = round(v, 2) if isinstance(v, float) and k.endswith("_ms") else v
+                if args.research:
+                    if is_file:
+                        row.update(video_pass=video_pass, source_frame=source_frame)
+                    row.update(done_s=t_out1 - t0, maintenance=int(maintenance),
+                               camera_array_ms=meta.get("camera_array_ms"),
+                               camera_array_bytes=meta.get("camera_array_bytes"))
+                    row.setdefault("view_copy_bytes", 0)
+                    row.setdefault("view_copy_ms", 0)
                 row.update(sysmon.sample())
                 log_writer.writerow(row)
 
@@ -379,6 +516,8 @@ def main() -> None:
     finally:
         t_end = time.perf_counter()
         cap.release()
+        if vault:
+            vault.close()
         if writer:
             if not is_file:
                 write_until(t_end)  # 마지막 프레임 이후 ~ 종료 시점까지 채우기
