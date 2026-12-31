@@ -57,6 +57,28 @@ class WebPanelTest(unittest.TestCase):
             self.assertIn("DONT LOOK ME 웹 제어패널", html)
             self.assertIn("/api/config", html)
 
+    def test_captive_portal_probes_and_rfc8910_api(self):
+        import http.client
+
+        # RFC 8910 Captive Portal API JSON
+        api_res = self._get_json("/captive-portal-api")
+        self.assertTrue(api_res["captive"])
+        self.assertEqual(api_res["user-portal-url"], "http://192.168.50.1/")
+
+        # Windows NCSI / Apple CNA 프로브 -> 302 리다이렉트
+        for host, path in (
+            ("www.msftconnecttest.com", "/connecttest.txt"),
+            ("captive.apple.com", "/hotspot-detect.html"),
+            ("connectivitycheck.gstatic.com", "/generate_204"),
+        ):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("GET", path, headers={"Host": host})
+            resp = conn.getresponse()
+            resp.read()
+            self.assertEqual(resp.status, 302)
+            self.assertEqual(resp.getheader("Location"), "http://192.168.50.1/")
+            conn.close()
+
     def test_state_config_update_and_reset(self):
         st = self._get_json("/api/state")
         self.assertEqual(st["config"]["mode"], "solid")

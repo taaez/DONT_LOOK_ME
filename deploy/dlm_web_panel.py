@@ -879,7 +879,37 @@ class DualStackHTTPServer(ThreadingHTTPServer):
         super().server_bind()
 
 
-def make_handler(ctx: PanelContext):
+CAPTIVE_PROBE_PATHS = {
+    "/connecttest.txt",
+    "/ncsi.txt",
+    "/redirect",
+    "/hotspot-detect.html",
+    "/library/test/success.html",
+    "/generate_204",
+    "/gen_204",
+    "/canonical.html",
+    "/success.txt",
+    "/check_network_status.txt",
+    "/kindle-wifi/wifistub.html",
+}
+
+CAPTIVE_PROBE_HOSTS = {
+    "www.msftconnecttest.com",
+    "msftconnecttest.com",
+    "www.msftncsi.com",
+    "msftncsi.com",
+    "captive.apple.com",
+    "www.apple.com",
+    "connectivitycheck.gstatic.com",
+    "connectivitycheck.android.com",
+    "clients3.google.com",
+    "detectportal.firefox.com",
+    "nmcheck.gnome.org",
+    "networkcheck.kde.org",
+}
+
+
+def make_handler(ctx: PanelContext, portal_url: str = "http://192.168.50.1/"):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             pass
@@ -892,6 +922,20 @@ def make_handler(ctx: PanelContext):
             self.end_headers()
             self.wfile.write(body)
 
+        def _send_redirect(self, location: str) -> None:
+            body = (
+                f'<!DOCTYPE html><html><head><meta charset="utf-8">'
+                f'<meta http-equiv="refresh" content="0;url={location}">'
+                f'</head><body><a href="{location}">DONT LOOK ME 정비모드 제어패널 열기</a></body></html>'
+            ).encode("utf-8")
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", location)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.end_headers()
+            self.wfile.write(body)
+
         def _send_json(self, status: int, obj: dict[str, Any]) -> None:
             self._send_bytes(status, "application/json; charset=utf-8", json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
@@ -901,8 +945,27 @@ def make_handler(ctx: PanelContext):
                 raise ValueError("요청 크기가 허용 범위를 초과했습니다.")
             return self.rfile.read(length) if length > 0 else b""
 
+        def _is_captive_probe(self, path: str) -> bool:
+            if path.lower() in CAPTIVE_PROBE_PATHS:
+                return True
+            host = (self.headers.get("Host") or "").split(":", 1)[0].strip().lower()
+            if host in CAPTIVE_PROBE_HOSTS:
+                return True
+            return False
+
         def do_GET(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
+            # RFC 8910 Captive Portal API (Windows 11 / macOS / iOS / Android)
+            if path == "/captive-portal-api" or "application/captive+json" in (self.headers.get("Accept") or "").lower():
+                payload = json.dumps(
+                    {"captive": True, "user-portal-url": portal_url},
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                self._send_bytes(HTTPStatus.OK, "application/captive+json; charset=utf-8", payload)
+                return
+            if self._is_captive_probe(path):
+                self._send_redirect(portal_url)
+                return
             if path in ("/", "/index.html"):
                 self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", HTML_PAGE.encode("utf-8"))
                 return
@@ -921,6 +984,11 @@ def make_handler(ctx: PanelContext):
                 return
             if path == "/api/calib_preview.png" and ctx.last_calib_preview_png:
                 self._send_bytes(HTTPStatus.OK, "image/png", ctx.last_calib_preview_png)
+                return
+            # 알 수 없는 GET 경로도 외부 호스트(캡티브 프로브)면 포털로 안내
+            host = (self.headers.get("Host") or "").split(":", 1)[0].strip().lower()
+            if host and host not in ("192.168.50.1", "127.0.0.1", "localhost", "dontlookme.local", "::1"):
+                self._send_redirect(portal_url)
                 return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
@@ -995,12 +1063,14 @@ def start_server(
     *,
     config_path: Path | None = None,
     warp_path: Path | None = None,
+    context: PanelContext | None = None,
+    portal_url: str = "http://192.168.50.1/",
 ) -> DualStackHTTPServer:
-    ctx = PanelContext(
+    ctx = context or PanelContext(
         config_path=config_path or default_config_path(),
         warp_path=warp_path or default_warp_path(),
     )
-    handler = make_handler(ctx)
+    handler = make_handler(ctx, portal_url=portal_url)
     try:
         return DualStackHTTPServer((host, port), handler, ctx)
     except OSError:
@@ -1013,7 +1083,11 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="DONT LOOK ME 정비모드 LAN 웹 제어패널")
     p.add_argument("--host", default="::", help="바인드 주소 (기본: ::, IPv4+IPv6 듀얼스택)")
     p.add_argument("--local-only", action="store_true", help="127.0.0.1만 허용 (SSH 포트포워딩 전용)")
-    p.add_argument("--port", type=int, default=8080, help="웹 포트 (기본: 8080)")
+    p.add_argument("--port", type=int, default=8080, help="기본 웹 포트 (기본: 8080)")
+    p.add_argument("--portal-port", type=int, default=0,
+                   help="Captive Portal 겸용 추가 포트 (예: 80). 0이면 사용 안 함")
+    p.add_argument("--portal-url", default="http://192.168.50.1/",
+                   help="Captive Portal 리다이렉트 대상 URL (기본: http://192.168.50.1/)")
     p.add_argument("--config", default=None, help="설정 JSON 경로")
     p.add_argument("--warp-map", default=None, help="역왜곡 보정맵(.npz) 경로")
     p.add_argument("--show-pattern", action="store_true", help="내부용: 5인치 화면에 점 격자 보정 패턴 표시")
@@ -1027,26 +1101,40 @@ def main() -> None:
         return
 
     host = "127.0.0.1" if args.local_only else args.host
-    server = start_server(
-        host=host,
-        port=args.port,
-        config_path=Path(args.config) if args.config else None,
-        warp_path=Path(args.warp_map) if args.warp_map else None,
+    ctx = PanelContext(
+        config_path=Path(args.config) if args.config else default_config_path(),
+        warp_path=Path(args.warp_map) if args.warp_map else default_warp_path(),
     )
+    servers: list[DualStackHTTPServer] = []
+    primary = start_server(host=host, port=args.port, context=ctx, portal_url=args.portal_url)
+    servers.append(primary)
+
+    if args.portal_port and args.portal_port != args.port:
+        try:
+            portal_srv = start_server(host=host, port=args.portal_port, context=ctx, portal_url=args.portal_url)
+            servers.append(portal_srv)
+            threading.Thread(target=portal_srv.serve_forever, daemon=True).start()
+        except OSError as exc:
+            print(f"[경고] Captive Portal 포트 {args.portal_port} 바인드 실패: {exc}", flush=True)
 
     def _shutdown(*_):
-        threading.Thread(target=server.shutdown, daemon=True).start()
+        for srv in servers:
+            threading.Thread(target=srv.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
 
-    bound_port = server.server_address[1]
-    print(f"정비모드 웹 제어패널 시작: http://<파이주소>:{bound_port} (예: http://dontlookme.local:{bound_port})", flush=True)
+    ports = ", ".join(str(s.server_address[1]) for s in servers)
+    print(f"정비모드 웹 제어패널 시작 (포트: {ports}, 포털: {args.portal_url})", flush=True)
     try:
-        server.serve_forever()
+        primary.serve_forever()
     finally:
-        server.context.close()
-        server.server_close()
+        for srv in servers:
+            try:
+                srv.server_close()
+            except Exception:
+                pass
+        ctx.close()
         print("정비모드 웹 제어패널 종료", flush=True)
 
 

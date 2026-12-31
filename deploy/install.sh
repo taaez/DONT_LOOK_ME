@@ -41,14 +41,15 @@ fi
 
 install -d -o dontlookme -g dontlookme /var/lib/dontlookme
 install -m 755 dlm-mode.sh /usr/local/bin/dlm-mode.sh
+install -m 755 dlm-portal.sh /usr/local/bin/dlm-portal.sh
 install -d /usr/local/lib/dlm/notice
 install -m 644 dlm_notice.py dlm_panel.py dlm_web_panel.py /usr/local/lib/dlm/
 install -m 644 notice/operation.png notice/maintenance.png /usr/local/lib/dlm/notice/
-install -m 644 dontlookme.service dlm-mode.service dlm-notice@.service dlm-panel.service /etc/systemd/system/
+install -m 644 dontlookme.service dlm-mode.service dlm-notice@.service dlm-panel.service dlm-portal.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable dlm-mode.service
 systemctl restart dlm-mode.service
 # 이미 켜져 있던 제어패널, 마스킹은 예전 코드로 계속 돌므로 다시 켠다 (꺼져 있으면 그대로 둔다)
-systemctl try-restart dlm-panel.service dontlookme.service
+systemctl try-restart dlm-panel.service dlm-portal.service dontlookme.service
 echo "설치 완료. 지금 모드: journalctl -u dlm-mode -n 1"
-echo "정비모드 웹 제어패널: http://dontlookme.local:8080 (또는 http://<파이IP>:8080)"
+echo "정비모드 웹 제어패널: http://192.168.50.1/ (아무 노트북이나 랜선 연결 시 자동 팝업/접속)"
