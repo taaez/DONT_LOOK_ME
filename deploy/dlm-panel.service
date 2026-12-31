@@ -1,19 +1,19 @@
-# 정비모드 터치 제어패널. dlm-mode.sh가 랜선 연결 시 켜고, 랜선 해제 시 끈다.
-# 사용자가 [바탕화면] 버튼으로 정상 종료(exit 0)하면 다시 켜지 않는다.
+# 정비모드 LAN 웹 제어패널. dlm-mode.sh가 랜선 연결 시 켜고, 랜선 해제 시 끈다.
+# 랜선으로 연결된 노트북 브라우저에서 http://dontlookme.local:8080 (또는 http://<파이IP>:8080)으로 접속한다.
 [Unit]
-Description=DONT LOOK ME maintenance control panel
+Description=DONT LOOK ME maintenance web control panel
+After=network.target
 StartLimitIntervalSec=60
 StartLimitBurst=10
 
 [Service]
 User=dontlookme
 Environment=DISPLAY=:0
+Environment=PYTHONUNBUFFERED=1
 Environment=DLM_APP_DIR=/home/dontlookme/DONT_LOOK_ME
 Environment=DLM_MASK_CONFIG=/var/lib/dontlookme/mask_config.json
 Environment=DLM_WARP_MAP=/var/lib/dontlookme/warp_map.npz
 Nice=5
-# 화면을 쓰지 않는 설정(--no-show)이면 띄우지 않는다.
-ExecCondition=/usr/bin/grep -q "^DLM_OUTPUT=.*--fullscreen" /etc/default/dontlookme
-ExecStart=/home/dontlookme/DONT_LOOK_ME/.venv/bin/python /usr/local/lib/dlm/dlm_panel.py
+ExecStart=/home/dontlookme/DONT_LOOK_ME/.venv/bin/python /usr/local/lib/dlm/dlm_web_panel.py --port 8080
 Restart=on-failure
 RestartSec=2

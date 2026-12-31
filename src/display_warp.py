@@ -16,8 +16,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import cv2
-import numpy as np
+try:
+    import cv2
+    import numpy as np
+except ImportError:  # 경로 조회 등 설정 전용 호출 시 OpenCV/NumPy 없이도 임포트 가능
+    cv2 = None  # type: ignore[assignment]
+    np = None  # type: ignore[assignment]
 
 # 캘리브레이션 점 격자 기본 사양 (15x9, 중앙+오른쪽+아래 비대칭 큰 점 3개)
 PATTERN_COLS = 15

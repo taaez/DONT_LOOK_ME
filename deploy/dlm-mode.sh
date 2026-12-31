@@ -23,12 +23,12 @@ while true; do
         sleep "$SETTLE"
         if [ "$(cable)" = "$now" ]; then
             if [ "$now" = 1 ]; then
-                echo "정비모드: 마스킹 정지 및 제어패널 시작"
-                systemctl stop --no-block dlm-notice@operation.service 2>/dev/null
+                echo "정비모드: 마스킹 정지, 5인치 정비 안내 표시 및 웹 제어패널 시작"
                 systemctl stop "$SERVICE" && prev=$now
-                systemctl start --no-block "$PANEL" 2>/dev/null || notice maintenance operation
+                notice maintenance operation
+                systemctl start --no-block "$PANEL" 2>/dev/null
             else
-                echo "운영모드: 제어패널 종료 및 마스킹 시작"
+                echo "운영모드: 웹 제어패널 종료, 5인치 운영 안내 표시 및 마스킹 시작"
                 systemctl stop --no-block "$PANEL" 2>/dev/null
                 notice operation maintenance
                 systemctl start "$SERVICE" && prev=$now

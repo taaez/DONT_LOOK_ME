@@ -11,8 +11,12 @@ import os
 from pathlib import Path
 from typing import Any
 
-import cv2
-import numpy as np
+try:
+    import cv2
+    import numpy as np
+except ImportError:  # 설정 로드/저장만 쓸 때는 OpenCV/NumPy 없이도 동작한다.
+    cv2 = None  # type: ignore[assignment]
+    np = None  # type: ignore[assignment]
 
 VALID_MODES = ("solid", "mosaic")
 # 모자이크 블록이 작으면 얼굴을 알아볼 수 있어 최소 16px로 둔다 (640px 너비 기준)
