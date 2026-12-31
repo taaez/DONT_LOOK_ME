@@ -356,257 +356,827 @@ HTML_PAGE = """<!DOCTYPE html>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>DONT LOOK ME 정비모드 제어패널</title>
+<title>DONT LOOK ME 웹 제어패널</title>
 <style>
   :root {
-    --bg: #111318; --card: #1a1e26; --card2: #232834; --border: #2e3545;
-    --fg: #f8fafc; --muted: #94a3b8;
-    --amber: #ffb938; --amber-bg: #33220a;
-    --teal: #4fe0c0; --teal-bg: #0b2a2c;
-    --danger: #ef4444; --danger-bg: #451515;
+    --bg: #000000;
+    --surface: #1c1c1e;
+    --surface-2: #242426;
+    --hairline: rgba(255, 255, 255, 0.08);
+    --fg: #ffffff;
+    --muted: #8e8e93;
+    --blue: #3b9eff;
+    --blue-soft: #0e2238;
+    --blue-pill: #152940;
+    --navy-card: #1d3563;
+    --sand-card: #e3dcbd;
+    --sand-fg: #1c1c1e;
+    --danger: #ff453a;
+    --danger-soft: #2c1416;
+    --success: #30d158;
   }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    background: var(--bg); color: var(--fg);
-    font-family: "Malgun Gothic", "Noto Sans CJK KR", system-ui, -apple-system, sans-serif;
-    line-height: 1.45; min-height: 100vh;
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", system-ui, sans-serif;
+    line-height: 1.45;
+    min-height: 100vh;
+    word-break: keep-all;
+    -webkit-font-smoothing: antialiased;
   }
-  header {
-    background: var(--amber-bg); border-bottom: 1px solid #593b0d;
-    padding: 14px 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-  }
-  .brand { display: flex; align-items: center; gap: 12px; }
-  .badge { background: var(--amber); color: #1a1204; font-weight: 800; font-size: 13px; padding: 4px 10px; border-radius: 6px; }
-  .brand h1 { font-size: 20px; font-weight: 800; letter-spacing: -0.3px; }
-  .pill {
-    display: inline-flex; align-items: center; gap: 8px;
-    background: var(--card); border: 1px solid var(--border);
-    padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 700;
-  }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--teal); }
-  .dot.offline { background: var(--danger); }
 
-  main {
-    max-width: 1180px; margin: 0 auto; padding: 20px;
-    display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 18px;
+  .app {
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 18px 20px 108px;
   }
-  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
 
-  .col { display: flex; flex-direction: column; gap: 16px; }
+  /* ---- Top Bar (Tapo style) ---- */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand h1 {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.4px;
+  }
+  .status-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--blue-soft);
+    color: var(--blue);
+    font-size: 12px;
+    font-weight: 700;
+    padding: 5px 11px;
+    border-radius: 999px;
+  }
+  .status-chip.offline {
+    background: var(--danger-soft);
+    color: #ff8a80;
+  }
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: transparent;
+    border: 1.5px solid rgba(255,255,255,0.22);
+    color: var(--fg);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .icon-btn:hover { background: var(--surface); border-color: rgba(255,255,255,0.45); }
+
+  /* ---- Top Underline Tabs (Tapo style) ---- */
+  .top-tabs {
+    display: flex;
+    align-items: center;
+    gap: 26px;
+    margin-bottom: 22px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .top-tab {
+    position: relative;
+    background: none;
+    border: none;
+    color: var(--muted);
+    font-size: 15px;
+    font-weight: 700;
+    padding: 10px 2px 12px;
+    cursor: pointer;
+    font-family: inherit;
+    transition: color 0.15s;
+  }
+  .top-tab:hover { color: #d1d1d6; }
+  .top-tab.active { color: var(--fg); }
+  .top-tab.active::after {
+    content: "";
+    position: absolute;
+    left: 0; right: 0; bottom: -1px;
+    height: 3px;
+    border-radius: 3px;
+    background: var(--blue);
+  }
+
+  .section-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    margin: 20px 0 10px 2px;
+  }
+  .section-label:first-child { margin-top: 0; }
+
+  /* ---- Grid & Cards ---- */
+  .split-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  @media (max-width: 780px) {
+    .split-grid { grid-template-columns: 1fr; }
+  }
+
   .card {
-    background: var(--card); border: 1px solid var(--border);
-    border-radius: 12px; padding: 18px;
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 20px;
+    padding: 18px;
   }
-  .card h2 { font-size: 15px; font-weight: 700; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; }
-  .sub { font-size: 12px; color: var(--muted); font-weight: 400; }
 
-  .mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .mode-btn {
-    background: var(--card2); color: var(--muted); border: 2px solid var(--border);
-    border-radius: 10px; padding: 16px 12px; text-align: left; cursor: pointer; font-family: inherit;
-    transition: all 0.12s ease;
+  /* Preview Card */
+  .preview-wrap {
+    position: relative;
+    background: #0c0c0e;
+    border-radius: 16px;
+    overflow: hidden;
+    aspect-ratio: 16 / 9;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--hairline);
   }
-  .mode-btn:hover { border-color: #4b5563; }
-  .mode-btn strong { display: block; font-size: 16px; margin-bottom: 4px; color: var(--fg); }
-  .mode-btn span { font-size: 12px; }
-  .mode-btn.active-solid { background: var(--teal-bg); border-color: var(--teal); color: var(--teal); }
-  .mode-btn.active-solid strong { color: var(--teal); }
-  .mode-btn.active-mosaic { background: var(--amber-bg); border-color: var(--amber); color: var(--amber); }
-  .mode-btn.active-mosaic strong { color: var(--amber); }
+  .preview-wrap img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+  .preview-badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    background: rgba(0, 0, 0, 0.72);
+    backdrop-filter: blur(8px);
+    color: var(--fg);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .preview-caption {
+    margin-top: 12px;
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
 
-  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  .row + .row { margin-top: 12px; }
-  .label { font-size: 13px; color: var(--muted); min-width: 96px; }
+  /* Illustrated Mode Cards (Tapo Smart Shortcut style) */
+  .mode-cards {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  .mode-card {
+    position: relative;
+    background: var(--surface);
+    border: 2px solid transparent;
+    border-radius: 20px;
+    overflow: hidden;
+    text-align: left;
+    cursor: pointer;
+    font-family: inherit;
+    color: var(--fg);
+    transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .mode-card:hover { transform: translateY(-2px); }
+  .mode-card.active {
+    border-color: var(--blue);
+    box-shadow: 0 0 0 3px rgba(59, 158, 255, 0.18);
+  }
+  .mode-art {
+    height: 112px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    overflow: hidden;
+    position: relative;
+  }
+  .mode-art.art-solid { background: linear-gradient(180deg, #16263f 0%, #1d3252 100%); }
+  .mode-art.art-mosaic { background: linear-gradient(180deg, #ded7ba 0%, #cfc6a2 100%); }
+  .mode-check {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--blue);
+    color: #fff;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 800;
+  }
+  .mode-card.active .mode-check { display: flex; }
+  .mode-body {
+    padding: 14px 15px 16px;
+  }
+  .mode-body strong {
+    display: block;
+    font-size: 15px;
+    font-weight: 800;
+    margin-bottom: 4px;
+  }
+  .mode-body span {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
 
-  .swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; flex: 1; }
+  /* Grouped Settings List (iOS / Tapo style) */
+  .list-card {
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 20px;
+    overflow: hidden;
+  }
+  .list-row {
+    padding: 15px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .list-row:last-child { border-bottom: none; }
+  .row-meta { min-width: 110px; }
+  .row-meta strong { display: block; font-size: 14px; font-weight: 700; }
+  .row-meta span { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  /* Color Dots */
+  .swatches {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
   .swatch {
-    border: 2px solid var(--border); border-radius: 8px; padding: 9px 6px;
-    color: #fff; font-size: 12px; font-weight: 700; cursor: pointer; font-family: inherit;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    background: var(--surface-2);
+    border: 1.5px solid var(--hairline);
+    border-radius: 999px;
+    padding: 6px 12px 6px 8px;
+    color: #d1d1d6;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    transition: border-color 0.15s, background 0.15s;
   }
-  .swatch.active { border-color: var(--teal); box-shadow: 0 0 0 2px rgba(79,224,192,0.28); }
-
-  .btn {
-    background: var(--card2); color: var(--fg); border: 1px solid var(--border);
-    border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 700;
-    cursor: pointer; font-family: inherit;
+  .swatch .dot-c {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.25);
   }
-  .btn:hover { background: #2c3342; }
-  .btn.teal { background: var(--teal-bg); color: var(--teal); border-color: var(--teal); }
-  .btn.amber { background: var(--amber-bg); color: var(--amber); border-color: var(--amber); }
-  .btn.danger { background: var(--danger-bg); color: #fca5a5; border-color: #7f1d1d; }
-  .btn.danger.armed { background: var(--danger); color: #fff; border-color: var(--danger); }
-  .btn.amber.armed { background: var(--amber); color: #1a1204; }
-
-  .stepper { display: inline-flex; align-items: center; gap: 8px; }
-  .stepper .val { font-family: ui-monospace, Consolas, monospace; font-size: 15px; font-weight: 700; min-width: 58px; text-align: center; }
-  input[type="range"] { accent-color: var(--teal); flex: 1; min-width: 110px; cursor: pointer; }
-
-  .preview-box {
-    background: #090b0f; border: 1px solid var(--border); border-radius: 10px;
-    overflow: hidden; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center;
+  .swatch.active {
+    border-color: var(--blue);
+    background: var(--blue-soft);
+    color: var(--fg);
   }
-  .preview-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
 
-  .stat-row { display: flex; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
-  .stat-row:last-child { border-bottom: none; }
-  .stat-row span:first-child { color: var(--muted); }
-  .stat-row span:last-child { font-weight: 700; font-family: ui-monospace, Consolas, monospace; }
-
-  .calib-box {
-    margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
-    display: flex; flex-direction: column; gap: 10px;
+  /* iOS / Tapo Toggle Switch */
+  .switch {
+    position: relative;
+    width: 50px;
+    height: 30px;
+    border-radius: 999px;
+    background: #3a3a3c;
+    border: none;
+    cursor: pointer;
+    transition: background 0.18s ease;
+    flex-shrink: 0;
   }
-  .calib-imgs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
-  .calib-imgs img { width: 100%; border-radius: 6px; border: 1px solid var(--border); }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+    transition: transform 0.18s ease;
+  }
+  .switch.on { background: var(--blue); }
+  .switch.on::after { transform: translateX(20px); }
 
+  /* Slider + Circular Stepper */
+  .ctrl-line {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    min-width: 200px;
+  }
+  .round-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--surface-2);
+    border: 1px solid var(--hairline);
+    color: var(--fg);
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .round-btn:hover { background: #323236; }
+  .mono-val {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--blue);
+    min-width: 54px;
+    text-align: right;
+  }
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    flex: 1;
+    height: 5px;
+    border-radius: 999px;
+    background: #3a3a3c;
+    outline: none;
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 2px solid var(--blue);
+    box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+  }
+
+  /* Tapo Pill Buttons (like "장치 추가") */
+  .pill-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: var(--blue-soft);
+    color: var(--blue);
+    border: none;
+    border-radius: 999px;
+    padding: 12px 22px;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+    transition: filter 0.15s, transform 0.1s;
+  }
+  .pill-btn:hover { filter: brightness(1.18); }
+  .pill-btn:active { transform: scale(0.98); }
+  .pill-btn.solid-blue { background: var(--blue); color: #ffffff; }
+  .pill-btn.dark-pill { background: #1c1c1e; color: #ffffff; }
+  .pill-btn.subtle { background: var(--surface-2); color: var(--fg); }
+  .pill-btn.danger { background: var(--danger-soft); color: #ff8a80; }
+  .pill-btn.danger.armed { background: var(--danger); color: #ffffff; }
+  .pill-btn.warn.armed { background: #ff9f0a; color: #000000; }
+
+  /* Feature Banners (Tapo Navy & Sand cards) */
+  .banner-navy {
+    background: linear-gradient(135deg, #1b3461 0%, #15284c 100%);
+    border-radius: 22px;
+    padding: 20px 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 14px;
+  }
+  .banner-navy h3 { font-size: 18px; font-weight: 800; margin-bottom: 4px; }
+  .banner-navy p { font-size: 13px; color: rgba(255,255,255,0.72); }
+
+  .banner-sand {
+    background: var(--sand-card);
+    color: var(--sand-fg);
+    border-radius: 22px;
+    padding: 20px 22px;
+    margin-top: 14px;
+  }
+  .banner-sand h3 { font-size: 17px; font-weight: 800; margin-bottom: 4px; }
+  .banner-sand p { font-size: 13px; color: rgba(28,28,30,0.72); margin-bottom: 14px; }
+  .sand-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .file-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(28,28,30,0.1);
+    color: var(--sand-fg);
+    border-radius: 999px;
+    padding: 10px 16px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .file-label input { display: none; }
+
+  .calib-imgs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .calib-imgs img {
+    width: 100%;
+    border-radius: 12px;
+    border: 1px solid rgba(28,28,30,0.15);
+  }
+
+  /* Device Hero (like Tapo empty/device screen) */
+  .hero-box {
+    text-align: center;
+    padding: 26px 16px 20px;
+  }
+  .hero-box h2 { font-size: 20px; font-weight: 800; margin: 14px 0 6px; }
+  .hero-box p { font-size: 13px; color: var(--muted); max-width: 380px; margin: 0 auto 18px; }
+  .hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+
+  /* Floating Bottom Pill Nav (signature Tapo iOS style) */
+  .bottom-nav-wrap {
+    position: fixed;
+    left: 0; right: 0; bottom: 18px;
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 40;
+  }
+  .bottom-nav {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px;
+    background: rgba(28, 28, 30, 0.88);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 999px;
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.7);
+  }
+  .nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 82px;
+    padding: 7px 16px;
+    border-radius: 999px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+    transition: background 0.15s, color 0.15s;
+  }
+  .nav-item svg { width: 20px; height: 20px; }
+  .nav-item.active {
+    background: var(--blue-pill);
+    color: var(--blue);
+  }
+
+  /* Toast */
   #toast {
-    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
-    background: var(--card); border: 1px solid var(--teal); color: var(--teal);
-    padding: 9px 18px; border-radius: 999px; font-size: 13px; font-weight: 700;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.45); opacity: 0; pointer-events: none; transition: opacity 0.2s;
+    position: fixed;
+    left: 50%;
+    bottom: 92px;
+    transform: translateX(-50%);
+    background: rgba(28, 28, 30, 0.96);
+    border: 1px solid rgba(59, 158, 255, 0.4);
+    color: var(--fg);
+    padding: 10px 20px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 700;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.6);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s;
+    z-index: 50;
   }
   #toast.show { opacity: 1; }
-  #toast.err { border-color: var(--danger); color: #fca5a5; }
+  #toast.err { border-color: rgba(255, 69, 58, 0.6); color: #ff8a80; }
+
   .hidden { display: none !important; }
 </style>
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <span class="badge">정비모드</span>
-      <h1>DONT LOOK ME 웹 제어패널</h1>
-    </div>
-    <div class="pill">
-      <span id="conn-dot" class="dot"></span>
-      <span id="conn-text">연결 확인 중...</span>
-    </div>
-  </header>
+  <div class="app">
+    <!-- 상단 바 -->
+    <header class="topbar">
+      <div class="brand">
+        <h1>DONT LOOK ME</h1>
+        <span id="conn-chip" class="status-chip">
+          <span class="status-dot"></span>
+          <span id="conn-text">연결 중...</span>
+        </span>
+      </div>
+      <button class="icon-btn" title="기본값으로 복원" onclick="resetConfig()" aria-label="기본값 복원">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
+        </svg>
+      </button>
+    </header>
 
-  <main>
-    <!-- 좌측: 설정 영역 -->
-    <div class="col">
-      <!-- 1. 마스킹 표현 모드 -->
-      <section class="card">
-        <h2>1. 마스킹 표현 모드 <span class="sub">변경 즉시 자동 저장</span></h2>
-        <div class="mode-grid">
-          <button id="btn-solid" class="mode-btn" onclick="setMode('solid')">
-            <strong>불투명 채우기 (Solid)</strong>
-            <span>외형·옷 색까지 완전 차단 (기본)</span>
-          </button>
-          <button id="btn-mosaic" class="mode-btn" onclick="setMode('mosaic')">
-            <strong>모자이크 (Mosaic)</strong>
-            <span>사람 영역만 블록 모자이크 처리</span>
-          </button>
-        </div>
-      </section>
+    <!-- 상단 탭 -->
+    <nav class="top-tabs" aria-label="제어 탭">
+      <button class="top-tab active" data-tab="mask" onclick="switchTab('mask')">마스킹</button>
+      <button class="top-tab" data-tab="warp" onclick="switchTab('warp')">왜곡 보정</button>
+      <button class="top-tab" data-tab="device" onclick="switchTab('device')">장치 상태</button>
+    </nav>
 
-      <!-- 2. 선택 모드 세부 옵션 -->
-      <section class="card">
-        <h2 id="detail-title">2. 세부 옵션</h2>
-        <div id="solid-opts">
-          <div class="row">
-            <span class="label">가림 색상</span>
-            <div id="swatches" class="swatches"></div>
+    <!-- ================= 탭 1: 마스킹 ================= -->
+    <section id="tab-mask" class="tab-panel">
+      <div class="split-grid">
+        <div>
+          <div class="section-label">표현 모드 선택</div>
+          <div class="mode-cards">
+            <!-- 불투명 채우기 카드 -->
+            <button id="btn-solid" class="mode-card" onclick="setMode('solid')">
+              <div class="mode-art art-solid">
+                <span class="mode-check">✓</span>
+                <svg viewBox="0 0 180 110" width="180" height="110" aria-hidden="true">
+                  <rect x="18" y="18" width="46" height="54" rx="6" fill="#2b4b7a"/>
+                  <circle cx="48" cy="34" r="7" fill="#f7e07e"/>
+                  <rect x="0" y="92" width="180" height="18" fill="#101a2b"/>
+                  <circle cx="110" cy="40" r="14" fill="#111318" stroke="#4fe0c0" stroke-width="2"/>
+                  <path d="M84 94c0-18 11-30 26-30s26 12 26 30z" fill="#111318" stroke="#4fe0c0" stroke-width="2"/>
+                </svg>
+              </div>
+              <div class="mode-body">
+                <strong>불투명 채우기</strong>
+                <span>얼굴·옷 색까지 완전히 가립니다</span>
+              </div>
+            </button>
+
+            <!-- 모자이크 카드 -->
+            <button id="btn-mosaic" class="mode-card" onclick="setMode('mosaic')">
+              <div class="mode-art art-mosaic">
+                <span class="mode-check">✓</span>
+                <svg viewBox="0 0 180 110" width="180" height="110" aria-hidden="true">
+                  <rect x="20" y="20" width="42" height="72" rx="4" fill="#f4efe0"/>
+                  <rect x="0" y="92" width="180" height="18" fill="#bfb593"/>
+                  <!-- 픽셀화된 사람 실루엣 -->
+                  <rect x="98" y="24" width="12" height="12" fill="#3a332a"/>
+                  <rect x="110" y="24" width="12" height="12" fill="#52463a"/>
+                  <rect x="98" y="36" width="12" height="12" fill="#d9a57c"/>
+                  <rect x="110" y="36" width="12" height="12" fill="#c7926b"/>
+                  <rect x="86" y="48" width="12" height="12" fill="#c75d52"/>
+                  <rect x="98" y="48" width="12" height="12" fill="#df6e62"/>
+                  <rect x="110" y="48" width="12" height="12" fill="#b85046"/>
+                  <rect x="122" y="48" width="12" height="12" fill="#d16458"/>
+                  <rect x="92" y="60" width="12" height="12" fill="#df6e62"/>
+                  <rect x="104" y="60" width="12" height="12" fill="#c75d52"/>
+                  <rect x="116" y="60" width="12" height="12" fill="#b85046"/>
+                  <rect x="92" y="72" width="12" height="20" fill="#3b5b85"/>
+                  <rect x="116" y="72" width="12" height="20" fill="#2e496e"/>
+                </svg>
+              </div>
+              <div class="mode-body">
+                <strong>모자이크</strong>
+                <span>사람 영역만 픽셀 블록으로 가립니다</span>
+              </div>
+            </button>
           </div>
-          <div class="row">
-            <span class="label">윤곽선 강조</span>
-            <button id="btn-outline" class="btn" onclick="toggleOutline()">꺼짐 (OFF)</button>
-            <span class="sub" style="flex:1">어두운 화면에서도 움직임 파악에 유리</span>
-          </div>
-        </div>
-        <div id="mosaic-opts" class="hidden">
-          <div class="row">
-            <span class="label">블록 크기</span>
-            <div class="stepper">
-              <button class="btn" onclick="stepMosaic(-4)">−</button>
-              <span id="val-block" class="val">22 px</span>
-              <button class="btn" onclick="stepMosaic(4)">+</button>
+
+          <div class="section-label">세부 설정</div>
+          <div class="list-card">
+            <!-- Solid 옵션 -->
+            <div id="solid-color-row" class="list-row">
+              <div class="row-meta">
+                <strong>가림 색상</strong>
+                <span>불투명 마스크 색상</span>
+              </div>
+              <div id="swatches" class="swatches"></div>
             </div>
-            <input id="rng-block" type="range" min="16" max="48" step="2" oninput="setMosaic(this.value)" />
-          </div>
-        </div>
-      </section>
-
-      <!-- 3. 가림 영역 & Tapo 화면 왜곡 보정 -->
-      <section class="card">
-        <h2>3. 가림 영역 · Tapo 화면 왜곡 보정</h2>
-        <div class="row">
-          <span class="label">마스크 확장</span>
-          <div class="stepper">
-            <button class="btn" onclick="stepDilate(-2)">−</button>
-            <span id="val-dilate" class="val">12 px</span>
-            <button class="btn" onclick="stepDilate(2)">+</button>
-          </div>
-          <input id="rng-dilate" type="range" min="0" max="24" step="2" oninput="setDilate(this.value)" />
-        </div>
-
-        <div class="calib-box">
-          <div class="row">
-            <span class="label">역왜곡 보정</span>
-            <button id="btn-warp" class="btn" onclick="toggleWarp()">꺼짐 (OFF)</button>
-            <span id="warp-badge" class="sub" style="flex:1"></span>
-          </div>
-
-          <div class="row" id="warp-strength-row">
-            <span class="label">핀쿠션 강도</span>
-            <div class="stepper">
-              <button class="btn" onclick="stepWarp(-0.05)">−</button>
-              <span id="val-warp" class="val">0.35</span>
-              <button class="btn" onclick="stepWarp(0.05)">+</button>
+            <div id="solid-outline-row" class="list-row">
+              <div class="row-meta">
+                <strong>윤곽선 강조</strong>
+                <span>어두운 배경에서 움직임 파악</span>
+              </div>
+              <button id="btn-outline" class="switch" onclick="toggleOutline()" aria-label="윤곽선 강조"></button>
             </div>
-            <input id="rng-warp" type="range" min="0" max="0.85" step="0.01" oninput="setWarp(this.value)" />
-          </div>
 
-          <div class="row">
-            <span class="label">하우징 보정</span>
-            <button id="btn-pattern" class="btn teal" onclick="togglePattern()">5인치 화면에 보정 패턴 띄우기</button>
-            <button id="btn-del-map" class="btn hidden" onclick="deleteWarpMap()">보정맵 삭제</button>
-          </div>
+            <!-- Mosaic 옵션 -->
+            <div id="mosaic-block-row" class="list-row hidden">
+              <div class="row-meta">
+                <strong>블록 크기</strong>
+                <span>클수록 강하게 가림</span>
+              </div>
+              <div class="ctrl-line">
+                <button class="round-btn" onclick="stepMosaic(-4)">−</button>
+                <input id="rng-block" type="range" min="16" max="48" step="2" oninput="setMosaic(this.value)" />
+                <button class="round-btn" onclick="stepMosaic(4)">+</button>
+                <span id="val-block" class="mono-val">22 px</span>
+              </div>
+            </div>
 
-          <div class="row">
-            <span class="label">Tapo 스냅샷</span>
-            <input id="file-snap" type="file" accept="image/*" style="font-size:12px; color:var(--muted); flex:1" />
-            <button class="btn amber" onclick="uploadSnapshot()">보정맵 자동 생성</button>
-          </div>
-          <div id="calib-result" class="sub"></div>
-          <div id="calib-imgs" class="calib-imgs hidden">
-            <img id="img-calib-debug" alt="검출 디버그" />
-            <img id="img-calib-preview" alt="역왜곡 미리보기" />
+            <!-- 공통 Dilate -->
+            <div class="list-row">
+              <div class="row-meta">
+                <strong>마스크 확장</strong>
+                <span>경계 여유 픽셀 (dilate)</span>
+              </div>
+              <div class="ctrl-line">
+                <button class="round-btn" onclick="stepDilate(-2)">−</button>
+                <input id="rng-dilate" type="range" min="0" max="24" step="2" oninput="setDilate(this.value)" />
+                <button class="round-btn" onclick="stepDilate(2)">+</button>
+                <span id="val-dilate" class="mono-val">12 px</span>
+              </div>
+            </div>
           </div>
         </div>
-      </section>
-    </div>
 
-    <!-- 우측: 미리보기, 시스템 상태, 장치 제어 -->
-    <div class="col">
-      <section class="card">
-        <h2>효과 미리보기 <span class="sub">운영모드 출력 시뮬레이션</span></h2>
-        <div class="preview-box" id="preview-box">
-          <img id="preview-img" alt="마스킹 효과 미리보기" onerror="this.style.display='none';document.getElementById('preview-fallback').classList.remove('hidden');" onload="this.style.display='block';document.getElementById('preview-fallback').classList.add('hidden');" />
-          <div id="preview-fallback" class="sub hidden" style="padding:16px;text-align:center">실시간 OpenCV 미리보기는 Pi(.venv) 환경에서 표시됩니다.</div>
+        <!-- 우측: 실시간 미리보기 -->
+        <div>
+          <div class="section-label">실시간 효과 미리보기</div>
+          <div class="card">
+            <div class="preview-wrap">
+              <span id="preview-badge" class="preview-badge">불투명 채우기</span>
+              <img id="preview-img" alt="마스킹 효과 미리보기"
+                onerror="this.style.display='none';document.getElementById('preview-fallback').classList.remove('hidden');"
+                onload="this.style.display='block';document.getElementById('preview-fallback').classList.add('hidden');" />
+              <div id="preview-fallback" class="hidden" style="color:#8e8e93;font-size:13px;padding:20px;text-align:center">
+                실시간 미리보기는 라즈베리파이 환경에서 표시됩니다.
+              </div>
+            </div>
+            <div class="preview-caption">
+              <span>변경 즉시 자동 저장</span>
+              <span>랜선 해제 시 운영모드 적용</span>
+            </div>
+          </div>
         </div>
-        <p class="sub" style="margin-top:8px">랜선을 뽑으면 이 제어패널은 자동 종료되고, 위 설정으로 운영모드가 시작됩니다.</p>
-      </section>
+      </div>
+    </section>
 
-      <section class="card">
-        <h2>시스템 상태</h2>
-        <div class="stat-row"><span>호스트</span><span id="st-host">-</span></div>
-        <div class="stat-row"><span>CPU 온도</span><span id="st-temp">-</span></div>
-        <div class="stat-row"><span>저장 공간</span><span id="st-disk">-</span></div>
-        <div class="stat-row"><span>무선 상태</span><span id="st-wireless">-</span></div>
-        <div class="stat-row"><span>설정 파일</span><span id="st-cfg" style="font-size:11px">-</span></div>
-      </section>
-
-      <section class="card">
-        <h2>장치 제어</h2>
-        <div class="row">
-          <button class="btn" onclick="resetConfig()">기본값 복원</button>
-          <button id="btn-reboot" class="btn amber" onclick="confirmPower('reboot')">재부팅</button>
-          <button id="btn-poweroff" class="btn danger" onclick="confirmPower('poweroff')">전원 끄기</button>
+    <!-- ================= 탭 2: 왜곡 보정 ================= -->
+    <section id="tab-warp" class="tab-panel hidden">
+      <div class="banner-navy">
+        <div>
+          <h3>Tapo 화면 역왜곡 보정</h3>
+          <p id="warp-badge">Tapo 광각 렌즈의 굴곡을 상쇄하도록 5인치 출력을 미리 보정합니다.</p>
         </div>
-      </section>
-    </div>
-  </main>
+        <button id="btn-warp" class="switch" onclick="toggleWarp()" aria-label="왜곡 보정 켜기/끄기"></button>
+      </div>
+
+      <div class="split-grid">
+        <div class="list-card">
+          <div class="list-row">
+            <div class="row-meta">
+              <strong>핀쿠션 강도</strong>
+              <span>보정맵 없을 때 즉시 조절</span>
+            </div>
+            <div class="ctrl-line">
+              <button class="round-btn" onclick="stepWarp(-0.05)">−</button>
+              <input id="rng-warp" type="range" min="0" max="0.85" step="0.01" oninput="setWarp(this.value)" />
+              <button class="round-btn" onclick="stepWarp(0.05)">+</button>
+              <span id="val-warp" class="mono-val">0.35</span>
+            </div>
+          </div>
+          <div class="list-row">
+            <div class="row-meta">
+              <strong>정밀 보정맵 상태</strong>
+              <span id="warp-map-note">저장된 보정맵 없음</span>
+            </div>
+            <button id="btn-del-map" class="pill-btn danger hidden" onclick="deleteWarpMap()">보정맵 삭제</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="preview-wrap">
+            <span class="preview-badge">역왜곡 미리보기</span>
+            <img id="preview-img-warp" alt="역왜곡 미리보기"
+              onerror="this.style.display='none';" onload="this.style.display='block';" />
+          </div>
+        </div>
+      </div>
+
+      <div class="banner-sand">
+        <h3>하우징 고정 후 1회 정밀 캘리브레이션</h3>
+        <p>1) 5인치 디스플레이에 점 격자를 띄우고 → 2) Tapo 앱에서 스냅샷 1장을 찍어 올리면 자동으로 보정맵을 생성합니다.</p>
+        <div class="sand-actions">
+          <button id="btn-pattern" class="pill-btn dark-pill" onclick="togglePattern()">5인치 화면에 보정 패턴 띄우기</button>
+          <label class="file-label">
+            <span id="file-label-text">Tapo 스냅샷 선택</span>
+            <input id="file-snap" type="file" accept="image/*" onchange="onFilePick(this)" />
+          </label>
+          <button class="pill-btn solid-blue" onclick="uploadSnapshot()">보정맵 자동 생성</button>
+        </div>
+        <div id="calib-result" style="margin-top:10px;font-size:12px;font-weight:700"></div>
+        <div id="calib-imgs" class="calib-imgs hidden">
+          <img id="img-calib-debug" alt="검출 디버그" />
+          <img id="img-calib-preview" alt="역왜곡 패턴 미리보기" />
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 탭 3: 장치 상태 ================= -->
+    <section id="tab-device" class="tab-panel hidden">
+      <div class="hero-box">
+        <svg viewBox="0 0 180 112" width="180" height="112" aria-hidden="true">
+          <path d="M22 96C22 44 54 14 92 14c38 0 66 30 66 82z" fill="#233754"/>
+          <rect x="44" y="42" width="92" height="54" rx="10" fill="#14161b" stroke="#3b9eff" stroke-width="2.5"/>
+          <circle cx="90" cy="69" r="14" fill="#0e2238" stroke="#3b9eff" stroke-width="2.5"/>
+          <circle cx="90" cy="69" r="5" fill="#3b9eff"/>
+          <circle cx="144" cy="34" r="7" fill="#f7e07e"/>
+        </svg>
+        <h2>DONT LOOK ME 장치 관리</h2>
+        <p>정비모드에서만 웹 제어패널이 열립니다. 랜선을 뽑으면 웹 서버가 즉시 종료되고 오프라인 운영모드로 전환됩니다.</p>
+        <div class="hero-actions">
+          <button class="pill-btn" onclick="resetConfig()">기본값 복원</button>
+          <button id="btn-reboot" class="pill-btn subtle warn" onclick="confirmPower('reboot')">장치 재부팅</button>
+          <button id="btn-poweroff" class="pill-btn danger" onclick="confirmPower('poweroff')">전원 끄기</button>
+        </div>
+      </div>
+
+      <div class="section-label">실시간 시스템 상태</div>
+      <div class="list-card">
+        <div class="list-row">
+          <div class="row-meta"><strong>호스트</strong></div>
+          <span id="st-host" class="mono-val" style="color:var(--fg)">-</span>
+        </div>
+        <div class="list-row">
+          <div class="row-meta"><strong>CPU 온도</strong></div>
+          <span id="st-temp" class="mono-val" style="color:var(--fg)">-</span>
+        </div>
+        <div class="list-row">
+          <div class="row-meta"><strong>저장 공간</strong></div>
+          <span id="st-disk" class="mono-val" style="color:var(--fg)">-</span>
+        </div>
+        <div class="list-row">
+          <div class="row-meta"><strong>무선 차단 상태</strong></div>
+          <span id="st-wireless" class="mono-val" style="color:var(--success)">-</span>
+        </div>
+        <div class="list-row">
+          <div class="row-meta"><strong>설정 파일 경로</strong></div>
+          <span id="st-cfg" style="font-size:12px;color:var(--muted);font-family:ui-monospace,Consolas,monospace">-</span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 하단 플로팅 필 내비게이션 (Tapo 시그니처) -->
+  <div class="bottom-nav-wrap">
+    <nav class="bottom-nav" aria-label="하단 내비게이션">
+      <button class="nav-item active" data-tab="mask" onclick="switchTab('mask')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        </svg>
+        <span>마스킹</span>
+      </button>
+      <button class="nav-item" data-tab="warp" onclick="switchTab('warp')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M9 5v14M15 5v14"/>
+        </svg>
+        <span>왜곡 보정</span>
+      </button>
+      <button class="nav-item" data-tab="device" onclick="switchTab('device')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>
+        </svg>
+        <span>장치</span>
+      </button>
+    </nav>
+  </div>
 
   <div id="toast"></div>
 
@@ -616,12 +1186,20 @@ HTML_PAGE = """<!DOCTYPE html>
   let powerTimer = null;
   let toastTimer = null;
 
+  function switchTab(name) {
+    document.querySelectorAll('.tab-panel').forEach(el => el.classList.add('hidden'));
+    document.getElementById('tab-' + name).classList.remove('hidden');
+    document.querySelectorAll('.top-tab, .nav-item').forEach(el => {
+      el.classList.toggle('active', el.dataset.tab === name);
+    });
+  }
+
   function toast(msg, isErr = false) {
     const el = document.getElementById('toast');
     el.textContent = msg;
     el.className = 'show' + (isErr ? ' err' : '');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2500);
   }
 
   async function api(url, opts = {}) {
@@ -632,7 +1210,14 @@ HTML_PAGE = """<!DOCTYPE html>
   }
 
   function refreshPreview() {
-    document.getElementById('preview-img').src = '/api/preview.png?t=' + Date.now();
+    const url = '/api/preview.png?t=' + Date.now();
+    document.getElementById('preview-img').src = url;
+    document.getElementById('preview-img-warp').src = url;
+  }
+
+  function onFilePick(input) {
+    const lbl = document.getElementById('file-label-text');
+    lbl.textContent = (input.files && input.files[0]) ? input.files[0].name : 'Tapo 스냅샷 선택';
   }
 
   function renderUI() {
@@ -640,33 +1225,33 @@ HTML_PAGE = """<!DOCTYPE html>
     const cfg = state.config;
     const isSolid = cfg.mode === 'solid';
 
-    document.getElementById('conn-dot').className = 'dot';
-    document.getElementById('conn-text').textContent =
+    const chip = document.getElementById('conn-chip');
+    chip.classList.remove('offline');
+    document.getElementById('conn-text').textContent = '정비모드 연결됨';
+
+    document.getElementById('preview-badge').textContent =
       (isSolid ? '불투명 채우기' : `모자이크 ${cfg.mosaic_block}px`) +
       (cfg.warp_enabled ? ' · 왜곡보정 ON' : '');
 
-    document.getElementById('btn-solid').className = 'mode-btn' + (isSolid ? ' active-solid' : '');
-    document.getElementById('btn-mosaic').className = 'mode-btn' + (!isSolid ? ' active-mosaic' : '');
-    document.getElementById('detail-title').textContent = isSolid ? '2. 불투명 채우기 옵션' : '2. 모자이크 옵션';
-    document.getElementById('solid-opts').classList.toggle('hidden', !isSolid);
-    document.getElementById('mosaic-opts').classList.toggle('hidden', isSolid);
+    document.getElementById('btn-solid').classList.toggle('active', isSolid);
+    document.getElementById('btn-mosaic').classList.toggle('active', !isSolid);
 
-    // 색상 프리셋
+    document.getElementById('solid-color-row').classList.toggle('hidden', !isSolid);
+    document.getElementById('solid-outline-row').classList.toggle('hidden', !isSolid);
+    document.getElementById('mosaic-block-row').classList.toggle('hidden', isSolid);
+
     const swWrap = document.getElementById('swatches');
     swWrap.innerHTML = '';
     const curC = cfg.color.join(',');
     state.presets.forEach(p => {
       const b = document.createElement('button');
       b.className = 'swatch' + (p.bgr.join(',') === curC ? ' active' : '');
-      b.style.background = p.hex;
-      b.textContent = p.name;
+      b.innerHTML = `<span class="dot-c" style="background:${p.hex}"></span>${p.name}`;
       b.onclick = () => patchConfig({ color: p.bgr });
       swWrap.appendChild(b);
     });
 
-    const btnOut = document.getElementById('btn-outline');
-    btnOut.textContent = cfg.outline ? '켜짐 (ON)' : '꺼짐 (OFF)';
-    btnOut.className = 'btn' + (cfg.outline ? ' teal' : '');
+    document.getElementById('btn-outline').classList.toggle('on', !!cfg.outline);
 
     document.getElementById('val-block').textContent = cfg.mosaic_block + ' px';
     const rngBlock = document.getElementById('rng-block');
@@ -677,12 +1262,13 @@ HTML_PAGE = """<!DOCTYPE html>
     document.getElementById('val-dilate').textContent = cfg.dilate + ' px';
     document.getElementById('rng-dilate').value = cfg.dilate;
 
-    const btnWarp = document.getElementById('btn-warp');
-    btnWarp.textContent = cfg.warp_enabled ? '켜짐 (ON)' : '꺼짐 (OFF)';
-    btnWarp.className = 'btn' + (cfg.warp_enabled ? ' teal' : '');
+    document.getElementById('btn-warp').classList.toggle('on', !!cfg.warp_enabled);
     document.getElementById('warp-badge').textContent = state.has_warp_map
-      ? '캘리브레이션 보정맵(.npz) 우선 적용'
-      : '보정맵 없음 · 방사형 핀쿠션 강도 사용';
+      ? '정밀 보정맵(.npz)이 적용 중입니다.'
+      : '보정맵이 없어 방사형 핀쿠션 강도로 동작합니다.';
+    document.getElementById('warp-map-note').textContent = state.has_warp_map
+      ? '보정맵 적용 중 (' + state.warp_path + ')'
+      : '저장된 보정맵 없음';
     document.getElementById('btn-del-map').classList.toggle('hidden', !state.has_warp_map);
 
     document.getElementById('val-warp').textContent = Number(cfg.warp_strength).toFixed(2);
@@ -690,7 +1276,6 @@ HTML_PAGE = """<!DOCTYPE html>
 
     const btnPat = document.getElementById('btn-pattern');
     btnPat.textContent = state.pattern_active ? '5인치 보정 패턴 닫기' : '5인치 화면에 보정 패턴 띄우기';
-    btnPat.className = 'btn ' + (state.pattern_active ? 'amber' : 'teal');
 
     document.getElementById('st-host').textContent = state.status.hostname + ' (' + state.status.platform + ')';
     document.getElementById('st-temp').textContent = state.status.temp;
@@ -705,12 +1290,13 @@ HTML_PAGE = """<!DOCTYPE html>
       renderUI();
       if (withPreview) refreshPreview();
     } catch (e) {
-      document.getElementById('conn-dot').className = 'dot offline';
-      document.getElementById('conn-text').textContent = '연결 끊김 (운영모드 전환됨)';
+      const chip = document.getElementById('conn-chip');
+      chip.classList.add('offline');
+      document.getElementById('conn-text').textContent = '연결 끊김 (운영모드)';
     }
   }
 
-  async function patchConfig(patch, msg = '설정이 자동 저장되었습니다') {
+  async function patchConfig(patch, msg = '자동 저장되었습니다') {
     try {
       const res = await api('/api/config', {
         method: 'POST',
@@ -819,7 +1405,7 @@ HTML_PAGE = """<!DOCTYPE html>
     clearTimeout(powerTimer);
     const rb = document.getElementById('btn-reboot');
     const po = document.getElementById('btn-poweroff');
-    rb.textContent = '재부팅'; rb.classList.remove('armed');
+    rb.textContent = '장치 재부팅'; rb.classList.remove('armed');
     po.textContent = '전원 끄기'; po.classList.remove('armed');
   }
 
