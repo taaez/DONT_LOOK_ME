@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ko"><meta charset="utf-8"><title>정답 마스크 그리기</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 "Malgun Gothic",sans-serif;background:#17191c;color:#eceef0;display:flex;gap:20px;padding:16px;align-items:flex-start}
+canvas{width:min(100%,1280px);aspect-ratio:16/9;background:#000;cursor:crosshair;touch-action:none;display:block}
+main{flex:1;min-width:0}aside{width:270px;flex:none}
+button{font:inherit;color:inherit;background:#2b2f34;border:1px solid #555b63;border-radius:6px;padding:8px 10px;margin:0 0 8px;width:100%;text-align:left;cursor:pointer}
+button:hover{background:#383d44}button:focus-visible{outline:3px solid #ffd24a}
+.go{background:#ffd24a;color:#17191c;border-color:#ffd24a;font-weight:700}.go:hover{background:#ffe07d}
+#grid{display:grid;grid-template-columns:repeat(10,1fr);gap:3px;margin:10px 0 14px}
+#grid button{padding:2px 0;margin:0;font-size:12px;text-align:center}#grid .d{background:#2f6b45}#grid .c{border-color:#ffd24a;border-width:2px}
+h1{font-size:20px;margin:0 0 4px}p{margin:0 0 10px;color:#c3c8ce}kbd{float:right;color:#aab0b7}
+</style>
+<main><canvas id="c" width="1280" height="720"></canvas></main>
+<aside><h1 id="t"></h1><p id="s"></p>
+<button class="go" id="next">다음 장 <kbd>D</kbd></button><button id="prev">이전 장 <kbd>A</kbd></button>
+<button id="none">사람 없음 <kbd>N</kbd></button><button id="close">이 사람 끝내기 <kbd>Enter</kbd></button>
+<button id="undo">점 하나 지우기 <kbd>Z</kbd></button><button id="clear">이 장 다시 그리기</button>
+<div id="grid"></div><button class="go" id="save">정답 저장하기</button>
+<p>몸, 머리카락, 옷, 신발까지 그린다. 손에 든 물건과 가구에 가려 안 보이는 부분은 뺀다.</p>
+<p>테두리를 클릭하거나 누른 채 따라 그린다. 여러 명이면 한 명씩 끝내고 다시 그린다.</p></aside>
+<script>
+/*DATA*/
+const $=i=>document.getElementById(i),x=$('c').getContext('2d'),KEY='dlm_gt_'+IMG[0].length+'_'+IMG[30].length;
+let L={},cur=0,open=[],down=false,im=IMG.map(b=>{const i=new Image;i.src='data:image/jpeg;base64,'+b;return i});
+try{L=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
+const g=k=>L[IDX[k]],put=v=>{if(v)L[IDX[cur]]=v;else delete L[IDX[cur]];try{localStorage.setItem(KEY,JSON.stringify(L))}catch(e){}draw()};
+function path(p,f){x.beginPath();p.forEach((q,i)=>x[i?'lineTo':'moveTo'](q[0]*2,q[1]*2));if(f){x.closePath();x.fill()}x.stroke()}
+function draw(){const i=im[cur];if(!i.complete){i.onload=draw;return}
+x.drawImage(i,0,0,1280,720);x.lineWidth=2;x.strokeStyle='#ffd24a';x.fillStyle='rgba(255,210,74,.35)';
+(g(cur)||[]).forEach(p=>path(p,1));if(open.length){path(open,0);x.fillStyle='#ff5a4a';x.fillRect(open[0][0]*2-4,open[0][1]*2-4,8,8)}
+const n=Object.keys(L).length;$('t').textContent=(cur+1)+' / '+IDX.length;
+$('s').textContent=g(cur)?(g(cur).length?g(cur).length+'명 그림':'사람 없음으로 표시함'):'아직 안 함';
+$('save').textContent='정답 저장하기 ('+n+'/'+IDX.length+')';
+[...$('grid').children].forEach((b,k)=>b.className=(g(k)?'d ':'')+(k==cur?'c':''))}
+const at=e=>{const r=$('c').getBoundingClientRect(),q=(v,m)=>Math.round(Math.max(0,Math.min(m,v))*10)/10;
+return[q((e.clientX-r.left)/r.width*640,640),q((e.clientY-r.top)/r.height*360,360)]};
+$('c').onpointerdown=e=>{$('c').setPointerCapture(e.pointerId);down=true;open.push(at(e));draw()};
+$('c').onpointermove=e=>{if(!down)return;const p=at(e),l=open[open.length-1];if(Math.hypot(p[0]-l[0],p[1]-l[1])>2.5){open.push(p);draw()}};
+$('c').onpointerup=()=>down=false;
+function fin(){if(open.length>2){const v=[...(g(cur)||[]),open];open=[];put(v)}else{open=[];draw()}}
+function go(d){fin();cur=Math.max(0,Math.min(IDX.length-1,cur+d));draw()}
+$('next').onclick=()=>go(1);$('prev').onclick=()=>go(-1);$('close').onclick=fin;
+$('none').onclick=()=>{open=[];put([]);go(1)};$('undo').onclick=()=>{open.pop();draw()};$('clear').onclick=()=>{open=[];put(null)};
+$('save').onclick=()=>{fin();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(L)],{type:'application/json'}));a.download='gt.json';a.click()};
+onkeydown=e=>{const f={d:'next',a:'prev',n:'none',z:'undo',Enter:'close','ㅇ':'next','ㅁ':'prev','ㅜ':'none','ㅋ':'undo'}[e.key.length==1?e.key.toLowerCase():e.key];if(f){e.preventDefault();$(f).click()}};
+IDX.forEach((_,k)=>{const b=document.createElement('button');b.textContent=k+1;b.onclick=()=>{fin();cur=k;draw()};$('grid').append(b)});draw();
+</script></html>
