@@ -1,0 +1,16 @@
+# 정비모드 전용 유선 Captive Portal (DHCP + DNS).
+# 랜선을 꽂은 아무 노트북에나 192.168.50.x IP와 RFC 8910 Captive Portal을 제공해
+# 별도 프로그램 설치 없이 OS가 제어패널 창을 자동으로 팝업하도록 돕는다.
+# dlm-mode.sh가 정비모드에서만 시작하고, 랜선을 뽑으면 즉시 종료한다.
+[Unit]
+Description=DONT LOOK ME maintenance LAN captive portal (DHCP/DNS)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/dlm-portal.sh
+# 정비모드가 끝나면 고정 주소 연결을 내리고 원래 연결(자동 IP)로 돌려준다
+ExecStopPost=-/usr/bin/nmcli con down dlm-portal
+ExecStopPost=-/usr/sbin/ip addr del 192.168.50.1/24 dev eth0
+Restart=on-failure
+RestartSec=2

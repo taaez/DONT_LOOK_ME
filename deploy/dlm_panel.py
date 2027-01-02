@@ -33,6 +33,7 @@ for _p in _CANDIDATE_SRC:
     if _p.is_dir() and str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+from display_warp import DisplayWarper, default_warp_path, make_dot_pattern  # noqa: E402
 from mask_style import (  # noqa: E402
     COLOR_PRESETS,
     DEFAULT_CONFIG,
@@ -174,9 +175,12 @@ class ControlPanel:
         self.root = root
         self.font_family = _pick_font_family(root)
         self.config_path = config_path
+        self.fullscreen = fullscreen
         self.cfg = load_mask_config(config_path)
         self.scene_bgr, self.scene_mask = _build_preview_scene()
         self._preview_photo: tk.PhotoImage | None = None
+        self._pattern_win: tk.Toplevel | None = None
+        self._pattern_photo: tk.PhotoImage | None = None
         self._pending_power: str | None = None
         self._power_reset_job: str | None = None
 
@@ -325,22 +329,23 @@ class ControlPanel:
             bg=CARD, fg=MUTED, font=self._font(11), padx=10,
         ).pack(side="left")
 
-        # [좌측 3] 공통 검출 설정
+        # [좌측 3] 가림 영역 · Tapo 화면 왜곡 보정
         tune_card = tk.Frame(left, bg=CARD, padx=20, pady=16, highlightbackground=BORDER, highlightthickness=1)
         tune_card.pack(fill="x")
 
         tk.Label(
-            tune_card, text="3. 가림 영역 조정", bg=CARD, fg=FG,
+            tune_card, text="3. 가림 영역 · Tapo 화면 왜곡 보정", bg=CARD, fg=FG,
             font=self._font(16, "bold"), anchor="w",
         ).pack(fill="x", pady=(0, 10))
 
         tune_row = tk.Frame(tune_card, bg=CARD)
         tune_row.pack(fill="x")
-        tune_row.grid_columnconfigure(0, weight=1)
+        tune_row.grid_columnconfigure(0, weight=1, uniform="tune")
+        tune_row.grid_columnconfigure(1, weight=1, uniform="tune")
 
         # 경계 확장 (dilate)
         dil_box = tk.Frame(tune_row, bg=CARD_ALT, padx=14, pady=10)
-        dil_box.grid(row=0, column=0, sticky="nsew")
+        dil_box.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
         tk.Label(dil_box, text="마스크 확장 (dilate)", bg=CARD_ALT, fg=MUTED, font=self._font(12)).pack(anchor="w")
         dil_ctrl = tk.Frame(dil_box, bg=CARD_ALT)
         dil_ctrl.pack(fill="x", pady=(6, 0))
@@ -354,6 +359,33 @@ class ControlPanel:
             dil_ctrl, text="+", bg=CARD, fg=FG, font=self._font(16, "bold"),
             relief="flat", width=3, cursor="hand2", command=lambda: self._step_dilate(2),
         ).pack(side="right")
+
+        # Tapo 화면 역왜곡 보정
+        warp_box = tk.Frame(tune_row, bg=CARD_ALT, padx=14, pady=10)
+        warp_box.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+        warp_head = tk.Frame(warp_box, bg=CARD_ALT)
+        warp_head.pack(fill="x")
+        tk.Label(warp_head, text="화면 왜곡 보정", bg=CARD_ALT, fg=MUTED, font=self._font(12)).pack(side="left")
+        self.btn_warp_toggle = tk.Button(
+            warp_head, text="", font=self._font(11, "bold"),
+            relief="flat", padx=10, pady=2, cursor="hand2", command=self._toggle_warp,
+        )
+        self.btn_warp_toggle.pack(side="right")
+
+        warp_ctrl = tk.Frame(warp_box, bg=CARD_ALT)
+        warp_ctrl.pack(fill="x", pady=(6, 0))
+        self.btn_warp_minus = tk.Button(
+            warp_ctrl, text="−", bg=CARD, fg=FG, font=self._font(16, "bold"),
+            relief="flat", width=3, cursor="hand2", command=lambda: self._step_warp(-0.05),
+        )
+        self.btn_warp_minus.pack(side="left")
+        self.lbl_warp = tk.Label(warp_ctrl, text="", bg=CARD_ALT, fg=FG, font=self._font(15, "bold"))
+        self.lbl_warp.pack(side="left", expand=True)
+        self.btn_warp_plus = tk.Button(
+            warp_ctrl, text="+", bg=CARD, fg=FG, font=self._font(16, "bold"),
+            relief="flat", width=3, cursor="hand2", command=lambda: self._step_warp(0.05),
+        )
+        self.btn_warp_plus.pack(side="right")
 
         # [우측 1] 실시간 미리보기
         preview_card = tk.Frame(right, bg=CARD, padx=18, pady=16, highlightbackground=BORDER, highlightthickness=1)
@@ -398,6 +430,11 @@ class ControlPanel:
 
         btn_group = tk.Frame(footer, bg=CARD)
         btn_group.pack(side="right", pady=12)
+
+        tk.Button(
+            btn_group, text="보정 패턴", bg=TEAL_DARK, fg=TEAL, font=self._font(13, "bold"),
+            relief="flat", padx=16, pady=10, cursor="hand2", command=self._show_pattern_overlay,
+        ).pack(side="left", padx=5)
 
         tk.Button(
             btn_group, text="기본값", bg=CARD_ALT, fg=FG, font=self._font(13, "bold"),
@@ -450,6 +487,46 @@ class ControlPanel:
     def _step_dilate(self, delta: int) -> None:
         self.cfg["dilate"] = max(0, min(24, int(self.cfg["dilate"]) + delta))
         self._save_and_refresh()
+
+    def _toggle_warp(self) -> None:
+        self.cfg["warp_enabled"] = not bool(self.cfg.get("warp_enabled", False))
+        state = "켜짐" if self.cfg["warp_enabled"] else "꺼짐"
+        self._save_and_refresh(f"화면 왜곡 보정 {state} · 랜선을 뽑으면 운영모드에 적용됩니다")
+
+    def _step_warp(self, delta: float) -> None:
+        cur = float(self.cfg.get("warp_strength", 0.35))
+        self.cfg["warp_strength"] = round(max(0.0, min(0.85, cur + delta)), 2)
+        self.cfg["warp_enabled"] = self.cfg["warp_strength"] > 0.0
+        self._save_and_refresh()
+
+    def _show_pattern_overlay(self) -> None:
+        """Tapo 캘리브레이션 스냅샷 촬영용 전체화면 점 격자 패턴을 띄운다 (터치하면 닫힘)."""
+        if self._pattern_win is not None and self._pattern_win.winfo_exists():
+            self._pattern_win.lift()
+            return
+        pat_bgr, _ = make_dot_pattern(1280, 720)
+        ok, buf = cv2.imencode(".png", pat_bgr)
+        if not ok:
+            return
+        win = tk.Toplevel(self.root)
+        win.title("DONT LOOK ME 왜곡 보정 패턴")
+        win.configure(bg="#f2f2f2")
+        if self.fullscreen:
+            win.attributes("-fullscreen", True)
+        else:
+            win.geometry("1280x720")
+        self._pattern_photo = tk.PhotoImage(data=base64.b64encode(buf.tobytes()).decode("ascii"))
+        lbl = tk.Label(win, image=self._pattern_photo, bg="#f2f2f2", bd=0, cursor="hand2")
+        lbl.pack(fill="both", expand=True)
+
+        def _close(_e=None):
+            if win.winfo_exists():
+                win.destroy()
+            self._pattern_win = None
+
+        lbl.bind("<Button-1>", _close)
+        win.bind("<Escape>", _close)
+        self._pattern_win = win
 
     def _reset_defaults(self) -> None:
         self.cfg = dict(DEFAULT_CONFIG)
@@ -533,6 +610,20 @@ class ControlPanel:
         self.lbl_block.configure(text=f"{self.cfg['mosaic_block']} px")
         self.lbl_dilate.configure(text=f"{self.cfg['dilate']} px")
 
+        warp_on = bool(self.cfg.get("warp_enabled", False))
+        has_map = default_warp_path().is_file()
+        if warp_on:
+            self.btn_warp_toggle.configure(text="켜짐 (ON)", bg=TEAL_DARK, fg=TEAL)
+        else:
+            self.btn_warp_toggle.configure(text="꺼짐 (OFF)", bg=CARD, fg=MUTED)
+        if has_map and warp_on:
+            self.lbl_warp.configure(text="보정맵 사용", fg=TEAL)
+        else:
+            self.lbl_warp.configure(
+                text=f"강도 {float(self.cfg.get('warp_strength', 0.35)):.2f}",
+                fg=TEAL if warp_on else MUTED,
+            )
+
         self._render_preview()
 
     def _render_preview(self) -> None:
@@ -551,6 +642,12 @@ class ControlPanel:
             outline=bool(self.cfg["outline"]),
             mosaic_block=int(self.cfg["mosaic_block"]),
         )
+        if bool(self.cfg.get("warp_enabled", False)):
+            warper = DisplayWarper(
+                enabled=True,
+                strength=float(self.cfg.get("warp_strength", 0.35)),
+            )
+            rendered = warper.apply(rendered)
         ok, buf = cv2.imencode(".png", rendered)
         if ok:
             b64 = base64.b64encode(buf.tobytes()).decode("ascii")

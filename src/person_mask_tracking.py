@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 from camera import open_source
+from display_warp import DisplayWarper
 from gap_tracking import COVERED, DETECTED, HOLD, TRACKED, Frame, GapTracker, Person, render
 from lan_mode import LanMode, add_lan_mode
 from mask_smoothing import MaskSmoother
@@ -248,6 +249,10 @@ def parse_args():
     p.add_argument("--mosaic-block", type=int, default=None, help="모자이크 블록 크기(px). 기본: 설정 파일")
     p.add_argument("--mask-outline", action="store_true", default=None, help="단색일 때 외곽선 표시. 기본: 설정 파일")
     p.add_argument("--color", default=None, help="가림 색 B,G,R. 기본: 설정 파일 (40,40,40)")
+    p.add_argument("--warp", action="store_true", default=None, help="Tapo 화면 역왜곡 보정 켜기 (기본: 설정 파일)")
+    p.add_argument("--warp-map", default=None, help="역왜곡 보정 맵(.npz) 경로 (기본: DLM_WARP_MAP 또는 기본 경로)")
+    p.add_argument("--warp-strength", type=float, default=None,
+                   help="보정 맵이 없을 때 방사형 핀쿠션 강도 (0.0~0.85, 기본: 설정 파일)")
     p.add_argument("--hold-mask", type=float, default=0.0, metavar="SEC",
                    help="최근 SEC초의 가림 영역을 합쳐 칠함 (얼굴/손 깜빡임 방지). 0이면 끔")
     p.add_argument("--group-fill", action="store_true",
@@ -273,6 +278,11 @@ def parse_args():
     args.mask_mode = args.mask_mode or cfg["mode"]
     args.mosaic_block = cfg["mosaic_block"] if args.mosaic_block is None else args.mosaic_block
     args.mask_outline = cfg["outline"] if args.mask_outline is None else args.mask_outline
+    # 명령줄에서 보정 관련 값을 하나라도 주면 켠다. 설정 파일 값으로 채우기 전에 판단해야 한다
+    # (채운 뒤에 보면 warp_strength가 늘 있어서 설정이 꺼져 있어도 항상 켜진다).
+    args.warp_enabled = (cfg["warp_enabled"] or args.warp is True
+                         or args.warp_map is not None or args.warp_strength is not None)
+    args.warp_strength = cfg["warp_strength"] if args.warp_strength is None else args.warp_strength
     try:
         args.color = tuple(int(c) for c in (args.color.split(",") if args.color else cfg["color"]))
     except ValueError:
@@ -339,6 +349,9 @@ def main():
             print("[주의] --save는 화면을 그대로 내보낸다. 실제 장치에서는 쓰지 않는다", flush=True)
     print(f"마스킹 설정: mode={args.mask_mode}, dilate={args.dilate}, color={args.color}, "
           f"outline={args.mask_outline}, mosaic_block={args.mosaic_block}", flush=True)
+    warper = DisplayWarper(enabled=args.warp_enabled, map_path=args.warp_map, strength=args.warp_strength)
+    if warper.active:
+        print(f"화면 역왜곡 보정: {warper.description}", flush=True)
 
     def style(image, mask):
         return apply_mask(image, mask, mode=args.mask_mode, color=args.color,
@@ -406,7 +419,7 @@ def main():
                                   output_delay_ms=round((time.monotonic() - item.captured_at) * 1000, 2)))
             log.flush()
         if not args.no_show:
-            cv2.imshow("tracking", view)
+            cv2.imshow("tracking", warper.apply(view))
             return cv2.waitKey(1) & 0xFF == ord("q")
         return False
 

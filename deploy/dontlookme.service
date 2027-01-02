@@ -10,6 +10,7 @@ WorkingDirectory=/home/dontlookme/DONT_LOOK_ME
 Environment=DISPLAY=:0
 Environment=PYTHONUNBUFFERED=1
 Environment=DLM_MASK_CONFIG=/var/lib/dontlookme/mask_config.json
+Environment=DLM_WARP_MAP=/var/lib/dontlookme/warp_map.npz
 # 정비 중 손으로 켠 프로그램(person_mask.py, person_mask_tracking.py)이 카메라를 잡고 있으면 먼저 끝낸다.
 ExecStartPre=-/usr/bin/pkill -f src/person_mask
 ExecStartPre=/usr/bin/sleep 1

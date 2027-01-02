@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>DONT LOOK ME — 5인치 디스플레이 실물 크기 시뮬레이터 (Tapo 왜곡 테스트)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #000000;
+      color: #e2e8f0;
+      font-family: "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    #stage {
+      width: 100vw; height: 100vh;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #screen-frame {
+      position: relative;
+      background: #000;
+      outline: 1px solid #222;
+    }
+    #disp {
+      display: block;
+      width: 464px;
+      height: 261px;
+      background: #000;
+    }
+    #hud {
+      position: fixed;
+      left: 50%; bottom: 18px;
+      transform: translateX(-50%);
+      background: rgba(20, 22, 27, 0.94);
+      border: 1px solid #333a48;
+      border-radius: 12px;
+      padding: 12px 18px;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
+      font-size: 13px;
+      max-width: 96vw;
+      box-shadow: 0 8px 28px rgba(0,0,0,0.6);
+    }
+    #hud.hidden { display: none; }
+    .grp { display: flex; align-items: center; gap: 6px; }
+    .lbl { color: #94a3b8; font-size: 12px; white-space: nowrap; }
+    .val { font-family: ui-monospace, Consolas, monospace; color: #4fe0c0; font-weight: 700; min-width: 44px; text-align: right; }
+    button {
+      background: #262b36; color: #e2e8f0;
+      border: 1px solid #3a4252; border-radius: 7px;
+      padding: 6px 10px; font-size: 12px; font-weight: 600;
+      cursor: pointer; font-family: inherit;
+    }
+    button:hover { background: #323947; }
+    button.active { background: #0b2a2c; color: #4fe0c0; border-color: #4fe0c0; }
+    button.amber { background: #33220a; color: #ffb938; border-color: #ffb938; }
+    input[type="range"] { accent-color: #4fe0c0; cursor: pointer; }
+    #hint {
+      position: fixed; top: 10px; right: 14px;
+      font-size: 11px; color: #475569;
+    }
+    #hint.hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div id="hint">F11: 전체화면 · H: 조작바 숨기기 · ↑/↓: 왜곡 강도 · 1~4: 패턴 전환</div>
+
+  <div id="stage">
+    <div id="screen-frame">
+      <canvas id="disp" width="640" height="360"></canvas>
+    </div>
+  </div>
+
+  <div id="hud">
+    <div class="grp">
+      <span class="lbl">패턴</span>
+      <button class="pat-btn active" data-pat="dots">1 점 격자</button>
+      <button class="pat-btn" data-pat="grid">2 직선 격자</button>
+      <button class="pat-btn" data-pat="checker">3 체커보드</button>
+      <button class="pat-btn" data-pat="room">4 거실 샘플</button>
+    </div>
+
+    <div class="grp">
+      <span class="lbl">역왜곡 강도 (warp_strength)</span>
+      <input id="strength" type="range" min="0" max="0.85" step="0.01" value="0.00" style="width:130px" />
+      <span id="strength-val" class="val">0.00</span>
+    </div>
+
+    <div class="grp">
+      <span class="lbl">화면 가로 (실물 11.0cm)</span>
+      <input id="size" type="range" min="280" max="900" step="2" value="464" style="width:110px" />
+      <span id="size-val" class="val">464px</span>
+    </div>
+
+    <div class="grp">
+      <span class="lbl">밝기</span>
+      <input id="bright" type="range" min="30" max="100" step="5" value="100" style="width:75px" />
+      <span id="bright-val" class="val">100%</span>
+    </div>
+
+    <div class="grp">
+      <button id="btn-fs" class="amber">전체화면 (F11)</button>
+      <button id="btn-hide">조작바 숨김 (H)</button>
+    </div>
+  </div>
+
+  <script>
+    const W = 640, H = 360;
+    const disp = document.getElementById('disp');
+    const ctx = disp.getContext('2d');
+
+    const srcCanvas = document.createElement('canvas');
+    srcCanvas.width = W; srcCanvas.height = H;
+    const sctx = srcCanvas.getContext('2d');
+
+    let state = {
+      pattern: 'dots',
+      strength: 0.0,
+      widthPx: 464, // 1440x900 @ 34x22cm 노트북 기준 110.4mm ≈ 464 CSS px
+      brightness: 100,
+    };
+
+    function drawPattern() {
+      sctx.clearRect(0, 0, W, H);
+
+      if (state.pattern === 'dots') {
+        // src/display_warp.py make_dot_pattern()과 동일한 15x9 점 격자
+        sctx.fillStyle = '#f2f2f2';
+        sctx.fillRect(0, 0, W, H);
+        const cols = 15, rows = 9;
+        const mx = W * 0.07, my = H * 0.09;
+        const stepX = (W - 1 - 2 * mx) / (cols - 1);
+        const stepY = (H - 1 - 2 * my) / (rows - 1);
+        const step = Math.min(stepX, stepY);
+        const rSmall = Math.max(3, step * 0.19);
+        const rCenter = Math.max(5, step * 0.34);
+        const rAxis = Math.max(4, step * 0.28);
+        const cx = Math.floor(cols / 2), cy = Math.floor(rows / 2);
+
+        sctx.fillStyle = '#101010';
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const x = mx + c * stepX;
+            const y = my + r * stepY;
+            let rad = rSmall;
+            if (c === cx && r === cy) rad = rCenter;
+            else if ((c === cx + 1 && r === cy) || (c === cx && r === cy + 1)) rad = rAxis;
+            sctx.beginPath();
+            sctx.arc(x, y, rad, 0, Math.PI * 2);
+            sctx.fill();
+          }
+        }
+      } else if (state.pattern === 'grid') {
+        sctx.fillStyle = '#f2f2f2';
+        sctx.fillRect(0, 0, W, H);
+        sctx.strokeStyle = '#111827';
+        sctx.lineWidth = 2;
+        const cols = 16, rows = 9;
+        for (let i = 0; i <= cols; i++) {
+          const x = Math.round((i / cols) * (W - 2)) + 1;
+          sctx.beginPath(); sctx.moveTo(x, 0); sctx.lineTo(x, H); sctx.stroke();
+        }
+        for (let j = 0; j <= rows; j++) {
+          const y = Math.round((j / rows) * (H - 2)) + 1;
+          sctx.beginPath(); sctx.moveTo(0, y); sctx.lineTo(W, y); sctx.stroke();
+        }
+        // 테두리 강조
+        sctx.strokeStyle = '#ef4444';
+        sctx.lineWidth = 4;
+        sctx.strokeRect(2, 2, W - 4, H - 4);
+      } else if (state.pattern === 'checker') {
+        const cols = 16, rows = 9;
+        const cw = W / cols, ch = H / rows;
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            sctx.fillStyle = (r + c) % 2 === 0 ? '#f2f2f2' : '#18181b';
+            sctx.fillRect(c * cw, r * ch, Math.ceil(cw), Math.ceil(ch));
+          }
+        }
+      } else if (state.pattern === 'room') {
+        // 거실 + 불투명 마스킹 사람 샘플
+        sctx.fillStyle = '#dfd8ca'; sctx.fillRect(0, 0, W, H * 0.68);
+        sctx.fillStyle = '#a88159'; sctx.fillRect(0, H * 0.68, W, H * 0.32);
+        // 창문
+        sctx.fillStyle = '#cde6f7'; sctx.fillRect(36, 32, 130, 115);
+        sctx.strokeStyle = '#ffffff'; sctx.lineWidth = 6; sctx.strokeRect(36, 32, 130, 115);
+        sctx.beginPath(); sctx.moveTo(101, 32); sctx.lineTo(101, 147); sctx.moveTo(36, 90); sctx.lineTo(166, 90); sctx.stroke();
+        // 소파
+        sctx.fillStyle = '#6b7a72'; sctx.fillRect(195, 165, 250, 82);
+        // 마스킹된 사람 실루엣
+        sctx.fillStyle = '#282828';
+        sctx.beginPath(); sctx.arc(320, 118, 28, 0, Math.PI * 2); sctx.fill();
+        sctx.fillRect(284, 148, 72, 92);
+        sctx.fillRect(286, 236, 28, 86);
+        sctx.fillRect(326, 236, 28, 86);
+        // 수평/수직 기준선
+        sctx.strokeStyle = 'rgba(79,224,192,0.5)'; sctx.lineWidth = 2;
+        sctx.strokeRect(4, 4, W - 8, H - 8);
+      }
+    }
+
+    function renderWarped() {
+      drawPattern();
+      const s = state.strength;
+      const bFactor = state.brightness / 100;
+
+      if (s <= 0.001 && bFactor >= 0.999) {
+        ctx.drawImage(srcCanvas, 0, 0);
+        return;
+      }
+
+      const srcData = sctx.getImageData(0, 0, W, H).data;
+      const dstImg = ctx.createImageData(W, H);
+      const dst = dstImg.data;
+
+      // src/display_warp.py build_radial_map()과 정확히 동일한 수식
+      const halfW = (W - 1) * 0.5;
+      const halfH = (H - 1) * 0.5;
+      const invRMaxSq = 1.0 / (halfW * halfW + halfH * halfH);
+      const zoom = 1.0 / (1.0 + s);
+
+      for (let y = 0; y < H; y++) {
+        const dy = y - halfH;
+        const dy2 = dy * dy;
+        const rowOff = y * W;
+        for (let x = 0; x < W; x++) {
+          const dx = x - halfW;
+          const rNormSq = (dx * dx + dy2) * invRMaxSq;
+          const scale = 1.0 / ((1.0 + s * rNormSq) * zoom);
+          const sx = halfW + dx * scale;
+          const sy = halfH + dy * scale;
+          const outIdx = (rowOff + x) * 4;
+
+          if (sx < 0 || sx >= W - 1 || sy < 0 || sy >= H - 1) {
+            dst[outIdx] = 0; dst[outIdx + 1] = 0; dst[outIdx + 2] = 0; dst[outIdx + 3] = 255;
+          } else {
+            // Bilinear interpolation
+            const x0 = sx | 0, y0 = sy | 0;
+            const fx = sx - x0, fy = sy - y0;
+            const i00 = (y0 * W + x0) * 4;
+            const i10 = i00 + 4;
+            const i01 = i00 + W * 4;
+            const i11 = i01 + 4;
+            const w00 = (1 - fx) * (1 - fy);
+            const w10 = fx * (1 - fy);
+            const w01 = (1 - fx) * fy;
+            const w11 = fx * fy;
+            dst[outIdx]     = (srcData[i00] * w00 + srcData[i10] * w10 + srcData[i01] * w01 + srcData[i11] * w11) * bFactor;
+            dst[outIdx + 1] = (srcData[i00+1] * w00 + srcData[i10+1] * w10 + srcData[i01+1] * w01 + srcData[i11+1] * w11) * bFactor;
+            dst[outIdx + 2] = (srcData[i00+2] * w00 + srcData[i10+2] * w10 + srcData[i01+2] * w01 + srcData[i11+2] * w11) * bFactor;
+            dst[outIdx + 3] = 255;
+          }
+        }
+      }
+      ctx.putImageData(dstImg, 0, 0);
+    }
+
+    function applySize() {
+      const w = state.widthPx;
+      const h = Math.round(w * 9 / 16);
+      disp.style.width = w + 'px';
+      disp.style.height = h + 'px';
+      document.getElementById('size-val').textContent = w + 'px';
+    }
+
+    function syncUI() {
+      document.querySelectorAll('.pat-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.pat === state.pattern);
+      });
+      document.getElementById('strength').value = state.strength.toFixed(2);
+      document.getElementById('strength-val').textContent = state.strength.toFixed(2);
+      document.getElementById('bright-val').textContent = state.brightness + '%';
+      applySize();
+      renderWarped();
+    }
+
+    document.querySelectorAll('.pat-btn').forEach(b => {
+      b.addEventListener('click', () => { state.pattern = b.dataset.pat; syncUI(); });
+    });
+    document.getElementById('strength').addEventListener('input', e => {
+      state.strength = parseFloat(e.target.value); syncUI();
+    });
+    document.getElementById('size').addEventListener('input', e => {
+      state.widthPx = parseInt(e.target.value, 10); applySize();
+    });
+    document.getElementById('bright').addEventListener('input', e => {
+      state.brightness = parseInt(e.target.value, 10); syncUI();
+    });
+    document.getElementById('btn-fs').addEventListener('click', () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+      else document.exitFullscreen();
+    });
+    function toggleHud() {
+      document.getElementById('hud').classList.toggle('hidden');
+      document.getElementById('hint').classList.toggle('hidden');
+    }
+    document.getElementById('btn-hide').addEventListener('click', toggleHud);
+
+    window.addEventListener('keydown', e => {
+      if (e.key === 'h' || e.key === 'H') toggleHud();
+      else if (e.key === 'ArrowUp') {
+        state.strength = Math.min(0.85, Math.round((state.strength + 0.02) * 100) / 100);
+        syncUI();
+      } else if (e.key === 'ArrowDown') {
+        state.strength = Math.max(0.0, Math.round((state.strength - 0.02) * 100) / 100);
+        syncUI();
+      } else if (e.key === '1') { state.pattern = 'dots'; syncUI(); }
+      else if (e.key === '2') { state.pattern = 'grid'; syncUI(); }
+      else if (e.key === '3') { state.pattern = 'checker'; syncUI(); }
+      else if (e.key === '4') { state.pattern = 'room'; syncUI(); }
+    });
+
+    syncUI();
+  </script>
+</body>
+</html>
