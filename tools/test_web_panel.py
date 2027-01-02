@@ -81,7 +81,7 @@ class WebPanelTest(unittest.TestCase):
 
     def test_state_config_update_and_reset(self):
         st = self._get_json("/api/state")
-        self.assertEqual(st["config"]["mode"], "solid")
+        self.assertEqual(st["config"]["mode"], "mosaic")
         self.assertFalse(st["has_warp_map"])
 
         # 모자이크 + 왜곡 보정 ON 저장
@@ -99,7 +99,8 @@ class WebPanelTest(unittest.TestCase):
 
         # 기본값 복원
         reset = self._post_json("/api/reset")
-        self.assertEqual(reset["config"]["mode"], "solid")
+        self.assertEqual(reset["config"]["mode"], "mosaic")
+        self.assertEqual(reset["config"]["mosaic_block"], 18)
         self.assertFalse(reset["config"]["warp_enabled"])
 
     @unittest.skipIf(dlm_web_panel.cv2 is None, "OpenCV/NumPy 미설치 환경에서는 렌더링 테스트 생략")

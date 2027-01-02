@@ -34,10 +34,10 @@ COLOR_PRESETS = [
 OUTLINE_BGR = (192, 224, 79)
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "mode": "solid",
+    "mode": "mosaic",        # 2027-01-02 단색 채우기 -> 모자이크 (단색은 화면이 답답해 보임)
     "color": [40, 40, 40],   # BGR
     "outline": False,
-    "mosaic_block": 22,      # 픽셀 블록 크기 (MOSAIC_MIN~MOSAIC_MAX)
+    "mosaic_block": 18,      # 픽셀 블록 크기 (MOSAIC_MIN~MOSAIC_MAX), 2027-01-02 22 -> 18
     "dilate": 18,            # 2026-12-29 직전 마스크 합치기를 끄면서 12 -> 18
     "warp_enabled": False,   # Tapo 화면 역왜곡 보정 ON/OFF
     "warp_strength": 0.35,   # 캘리브레이션 맵 없을 때 방사형 핀쿠션 강도 (0.0~0.85)
