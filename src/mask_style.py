@@ -38,8 +38,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "color": [40, 40, 40],   # BGR
     "outline": False,
     "mosaic_block": 18,      # 픽셀 블록 크기 (MOSAIC_MIN~MOSAIC_MAX), 2027-01-02 22 -> 18
-    "dilate": 18,            # 2026-12-29 직전 마스크 합치기를 끄면서 12 -> 18
-    "warp_enabled": False,   # Tapo 화면 역왜곡 보정 ON/OFF
+    "dilate": 15,            # 2026-12-29 12 -> 18, 2027-01-02 18 -> 15 (최종 운영 설정)
+    "warp_enabled": True,    # Tapo 화면 역왜곡 보정 ON/OFF. 2027-01-02 하우징 장착 상태 기준으로 켬
     "warp_strength": 0.35,   # 캘리브레이션 맵 없을 때 방사형 핀쿠션 강도 (0.0~0.85)
 }
 

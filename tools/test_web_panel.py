@@ -101,7 +101,8 @@ class WebPanelTest(unittest.TestCase):
         reset = self._post_json("/api/reset")
         self.assertEqual(reset["config"]["mode"], "mosaic")
         self.assertEqual(reset["config"]["mosaic_block"], 18)
-        self.assertFalse(reset["config"]["warp_enabled"])
+        self.assertTrue(reset["config"]["warp_enabled"])
+        self.assertEqual(reset["config"]["dilate"], 15)
 
     @unittest.skipIf(dlm_web_panel.cv2 is None, "OpenCV/NumPy 미설치 환경에서는 렌더링 테스트 생략")
     def test_preview_and_calibrate_endpoints(self):

@@ -43,7 +43,7 @@ class MaskStyleTest(unittest.TestCase):
             self.assertTrue(loaded["outline"])
             self.assertEqual(loaded["mosaic_block"], 48)
             self.assertEqual(normalize_config({"mosaic_block": 8})["mosaic_block"], 16)
-            self.assertEqual(DEFAULT_CONFIG["dilate"], 18)
+            self.assertEqual(DEFAULT_CONFIG["dilate"], 15)
             self.assertNotIn("conf", loaded)
             self.assertEqual(loaded["dilate"], 0)
 
@@ -52,7 +52,7 @@ class MaskStyleTest(unittest.TestCase):
             cfg_path = Path(tmp) / "broken.json"
             cfg_path.write_text("{not valid json", encoding="utf-8")
             self.assertEqual(load_mask_config(cfg_path), DEFAULT_CONFIG)
-            self.assertEqual(normalize_config({"mode": "invalid"})["mode"], "solid")
+            self.assertEqual(normalize_config({"mode": "invalid"})["mode"], "mosaic")
 
     def test_solid_mask_preserves_background_and_draws_outline(self):
         frame = np.full((100, 100, 3), 200, dtype=np.uint8)
