@@ -57,6 +57,7 @@ class Known:
     empty_count: int = 0        # 가린 자리가 빈 방과 같았던 연속 프레임 수
     hidden: bool = False        # 다른 사람 뒤에 가려져 안 보이는 것으로 판정됨. 칠하지 않고 기억만 한다.
     behind: set = field(default_factory=set)      # 놓친 동안 이 사람 자리와 맞닿아 있던, 화면에 보이는 사람들
+    seen: deque = field(default_factory=deque)    # 최근 검출 박스 [(시각, 박스)]. 가장자리로 나가는 중인지 볼 때 쓴다
 
 
 @dataclass(eq=False)
@@ -103,31 +104,51 @@ def outside(box, shape):
     return x2 <= 0 or y2 <= 0 or x1 >= shape[1] or y1 >= shape[0]
 
 
-def leaving(last, predicted, shape, margin, move=0.005, sliver=0.25):
-    """화면 가장자리(위, 아래, 왼쪽, 오른쪽)에 닿아 있고 그쪽으로 움직이던(또는 거의 다 나간) 사람인지.
+def leaving(seen, shape, margin, elapsed=0.0, window=0.4, shrink=0.2, move=0.01, grow=0.1,
+            min_boxes=3, min_span=0.2, finish=True):
+    """가장자리(위, 아래, 왼쪽, 오른쪽)로 빠져나가는 모습이 실제로 보였던 사람인지.
 
-    가까이 선 사람은 다리나 머리가 늘 위아래에 잘려 있으므로, 닿아 있기만 해서는 나간 것으로 보지 않는다.
-    마지막 위치(last)에서 예측 위치(predicted)로 박스 중심이 그 가장자리 쪽으로 move 비율 이상 움직였을 때만 나가는 중으로 본다.
+    seen: 마지막으로 잡히기까지의 박스 기록 [(시각, 박스), ...] (오래된 것부터). elapsed: 놓친 뒤 지난 시간(초).
+    얇게 보였다거나 예측 위치가 바깥을 향한다는 것만으로는 나간 것으로 보지 않는다.
+    마지막 window초 동안 그 가장자리 쪽 크기가 shrink 비율 이상 줄었고(중간에 grow 비율 넘게 커진 적 없이),
+    안쪽 끝이 화면의 move 비율 이상 가장자리 쪽으로 옮겨 갔을 때만 나가는 중으로 본다.
+    finish를 켜면 하나 더 본다: 마지막 순간까지 그 속도로 나가고 있었고,
+    그 속도로 계속 갔다면 남은 폭이 놓친 동안(elapsed) 다 빠져나갔을 때만 나간 것으로 본다.
+    기록이 min_boxes개보다 적거나 min_span초보다 짧으면(막 나타난 사람 등) 판단하지 않는다. 애매하면 가린다.
     """
-    if last is None:
+    if not seen:
         return False
-    x1, y1, x2, y2 = last
-    mx, my = shape[1] * margin, shape[0] * margin
-    w, h = x2 - x1, y2 - y1
-    # 거의 다 나가 얇은 조각만 남았으면 움직임과 상관없이 나간 것으로 본다.
-    # 화면 끝에 붙은 박스는 움직임이 거의 없고 예측도 없을 때가 많다. 일찍 풀려도 드러나는 것은 그 조각 정도다.
-    if ((x1 <= mx or x2 >= shape[1] - mx) and w < sliver * h) or ((y1 <= my or y2 >= shape[0] - my) and h < sliver * w):
+    t_last, last = seen[-1]
+    recent = [(t, np.asarray(b, float)) for t, b in seen if t >= t_last - window - 1e-6]
+    if len(recent) < min_boxes or recent[-1][0] - recent[0][0] < min_span - 1e-6:
+        return False
+    height, width = shape[:2]
+    x1, y1, x2, y2 = recent[-1][1]
+    # (가장자리에 닿았는지, 그쪽 크기, 안쪽 끝이 가장자리로 다가간 거리를 재는 함수, 화면 크기)
+    sides = ((x1 <= width * margin, lambda b: b[2] - b[0], lambda b: -b[2], width),          # 왼쪽: 오른쪽 끝이 왼쪽으로
+             (x2 >= width * (1 - margin), lambda b: b[2] - b[0], lambda b: b[0], width),     # 오른쪽: 왼쪽 끝이 오른쪽으로
+             (y1 <= height * margin, lambda b: b[3] - b[1], lambda b: -b[3], height),        # 위
+             (y2 >= height * (1 - margin), lambda b: b[3] - b[1], lambda b: b[1], height))   # 아래
+    for touching, size, inner, full in sides:
+        if not touching:
+            continue
+        sizes = [size(b) for _, b in recent]
+        steps = zip(sizes, sizes[1:])
+        if sizes[-1] > (1 - shrink) * sizes[0] or any(b > a * (1 + grow) for a, b in steps):
+            continue
+        if inner(recent[-1][1]) - inner(recent[0][1]) < move * full:
+            continue
+        if finish:
+            # 마지막 절반 구간의 속도. 가장자리에서 멈춰 선 사람은 여기서 0에 가깝다.
+            half = [(t, b) for t, b in recent if t >= t_last - window / 2 - 1e-6]
+            if len(half) < 2:
+                half = recent[-2:]
+            span = half[-1][0] - half[0][0]
+            speed = (inner(half[-1][1]) - inner(half[0][1])) / span if span > 0 else 0.0
+            if speed <= 0 or speed * elapsed < sizes[-1]:
+                continue
         return True
-    if predicted is None:
-        return False
-    p1, q1, p2, q2 = predicted
-    # 화면 끝에 잘린 박스는 바깥 끝이 움직이지 않고 줄어들기만 하므로 중심이 움직인 방향을 본다.
-    # 서 있는 사람의 흔들림(몇 픽셀)은 무시하도록 move 비율 이상 움직였을 때만 본다.
-    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
-    px, py = (p1 + p2) / 2, (q1 + q2) / 2
-    dx, dy = shape[1] * move, shape[0] * move
-    return ((x1 <= mx and px < cx - dx) or (x2 >= shape[1] - mx and px > cx + dx)
-            or (y1 <= my and py < cy - dy) or (y2 >= shape[0] - my and py > cy + dy))
+    return False
 
 
 def cover_masks(known, predicted):
@@ -182,7 +203,8 @@ def touching(a, b, gap=8):
 class GapTracker:
     def __init__(self, max_gap=3, min_iou=0.15, max_distance=0.25, same_overlap=0.5,
                  high_conf=0.25, max_cover=1.5, background=None,
-                 cover_changes=False, edge_cover=None, edge_margin=0.02, edge_move=0.005, hidden_ratio=0.8, change_diff=25, background_diff=25, background_changed=0.03, background_frames=5):
+                 cover_changes=False, edge_cover=None, edge_margin=0.02, edge_move=0.01, edge_window=0.4,
+                 edge_shrink=0.2, edge_finish=True, hidden_ratio=0.8, change_diff=25, background_diff=25, background_changed=0.03, background_frames=5):
         self.max_gap = max_gap
         self.min_iou = min_iou
         self.max_distance = max_distance        # 화면 대각선 대비 최대 이동 거리
@@ -192,7 +214,10 @@ class GapTracker:
         self.cover_changes = cover_changes      # 마지막으로 잡힌 프레임과 달라진 곳도 가릴지
         self.edge_cover = edge_cover            # 가장자리에서 사라진 사람을 가리는 시간(초). None이면 max_cover와 같음
         self.edge_margin = edge_margin          # 화면 너비/높이 대비 이 안쪽이면 가장자리에 닿은 것
-        self.edge_move = edge_move              # 이 비율 이상 바깥으로 움직였을 때만 나가는 중 (서 있는 사람의 흔들림 무시)
+        self.edge_move = edge_move              # 안쪽 끝이 화면의 이 비율 이상 가장자리로 옮겨 갔을 때만 나가는 중 (흔들림 무시)
+        self.edge_window = edge_window          # 나가는 모습을 볼 최근 구간(초). 프레임 수가 아니라 시간이라 fps가 바뀌어도 같다
+        self.edge_shrink = edge_shrink          # 그 구간에서 가장자리 쪽 크기가 이 비율 이상 줄어야 나가는 중
+        self.edge_finish = edge_finish          # 마지막까지 나가고 있었고 그 속도면 이미 다 나갔을 때만 인정
         self.hidden_ratio = hidden_ratio        # 놓친 자리가 이만큼 다른 사람에게 덮이면 가려진 것. 0이면 끔
         self.change_diff = change_diff          # 마지막으로 잡힌 프레임과 이보다 다르면 "달라진 곳"
         self.background = background            # 사람이 없는 방 사진 (BGR). 없으면 배경 비교를 안 함
@@ -354,6 +379,7 @@ class GapTracker:
             else:   # 시각이 이상하면 보간하지 않고 넓게 가린다
                 waiting.add(self._cover(known, predicted, waiting) + [person.mask], COVERED)
         known.last, known.number, known.time, known.since = person, item.number, item.time, item.time
+        self._remember(known, person, item)
         known.missed, known.predicted, known.empty_count = 0, None, 0
         known.reference, known.moved = item.small, None
         known.behind.clear()
@@ -421,9 +447,10 @@ class GapTracker:
         """
         if known.predicted is not None and outside(known.predicted, self.shape):
             return True
-        # 가장자리에 닿은 채 그쪽으로 움직이다 사라졌으면 밖으로 나갔을 가능성이 높다
+        # 가장자리로 점점 얇아지며 빠져나가는 모습이 보였다가 사라졌으면 밖으로 나갔을 가능성이 높다
         if (self.edge_cover is not None and item.time - known.since >= self.edge_cover
-                and leaving(known.last.box, known.predicted, self.shape, self.edge_margin, self.edge_move)):
+                and leaving(known.seen, self.shape, self.edge_margin, item.time - known.since, self.edge_window,
+                            self.edge_shrink, self.edge_move, finish=self.edge_finish)):
             return True
         # 번호도 못 받은 약한 조각(팔 등)이 마지막 모습이면 같은 사람이 다시 잡혀도 알아볼 수 없다.
         # 오래 두면 조각 모양 가림이 떠 있게 되므로 보간 구간(max_gap)까지만 기억한다.
@@ -462,7 +489,15 @@ class GapTracker:
         # 한 사람이 두 번 검출된 경우: 가리기는 하되 따로 기억하지는 않는다. 기억하면 곧 놓친 사람이 되어 잔상이 남는다.
         if self._duplicate(person):
             return
-        self.known.append(Known(person, item.number, item.time, since=item.time, reference=item.small))
+        known = Known(person, item.number, item.time, since=item.time, reference=item.small)
+        self._remember(known, person, item)
+        self.known.append(known)
+
+    def _remember(self, known, person, item):
+        """최근 edge_window초의 박스만 남긴다."""
+        known.seen.append((item.time, person.box.copy()))
+        while known.seen and known.seen[0][0] < item.time - self.edge_window - 1e-6:
+            known.seen.popleft()
 
     def _duplicate(self, person):
         """지금 보이는 사람들과 거의 겹치는 검출인지 (한 사람이 두 번 검출된 경우)."""
@@ -534,6 +569,7 @@ class GapTracker:
             if known.reference is not None:
                 known.reference = cv2.resize(known.reference, (max(shape[1] // 4, 1), max(shape[0] // 4, 1)))
             known.moved = None
+            known.seen = deque((t, b * ratio) for t, b in known.seen)
 
 
 def render(item, dilate=8, last_view=None, blank_shape=(480, 640, 3), style=None):

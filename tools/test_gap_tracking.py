@@ -362,19 +362,55 @@ class NobodyAndFailures(unittest.TestCase):
     def test_leaving_edges(self):
         from gap_tracking import leaving
         shape = (360, 640)
-        # 네 가장자리 모두: 닿아 있고 그쪽으로 움직이면 나간 것
-        self.assertTrue(leaving((0, 100, 120, 300), (-20, 100, 100, 300), shape, 0.02))
-        self.assertTrue(leaving((520, 100, 640, 300), (540, 100, 660, 300), shape, 0.02))
-        self.assertTrue(leaving((200, 0, 400, 120), (200, -20, 400, 100), shape, 0.02))
-        self.assertTrue(leaving((200, 240, 400, 360), (200, 260, 400, 380), shape, 0.02))
-        # 가장자리에 서 있기만 하거나 안쪽으로 오면 유지
-        self.assertFalse(leaving((0, 100, 120, 300), (0, 100, 120, 300), shape, 0.02))
-        self.assertFalse(leaving((0, 100, 120, 300), (20, 100, 140, 300), shape, 0.02))
-        self.assertFalse(leaving((0, 100, 120, 300), None, shape, 0.02))
-        # 얇은 조각만 남았으면 예측이 없어도 나간 것
-        self.assertTrue(leaving((0, 100, 40, 400), None, shape, 0.02))
+        track = lambda boxes: [(i / 15, b) for i, b in enumerate(boxes)]   # 15fps로 잡힌 박스 기록
+        # 네 가장자리 모두: 점점 얇아지며 그쪽으로 빠져나가면 나간 것 (놓친 지 1초)
+        out = {"left": [(0, 100, 120 - 10 * i, 300) for i in range(7)],
+               "right": [(520 + 10 * i, 100, 640, 300) for i in range(7)],
+               "top": [(200, 0, 400, 120 - 10 * i) for i in range(7)],
+               "bottom": [(200, 240 + 10 * i, 400, 360) for i in range(7)]}
+        for side, boxes in out.items():
+            self.assertTrue(leaving(track(boxes), shape, 0.02, elapsed=1.0), side)
+        # 같은 움직임이라도 그 속도로 다 나가기에는 놓친 시간이 짧으면 아직 가린다 (남은 폭 60px, 150px/s → 0.4초)
+        self.assertFalse(leaving(track(out["left"]), shape, 0.02, elapsed=0.2))
+        # 가장자리에 서 있기만 한 사람: 얇아도 나간 것이 아니다 (예전에는 얇은 조각이면 바로 나간 것으로 봤다)
+        self.assertFalse(leaving(track([(0, 100, 40, 400)] * 7), shape, 0.02, elapsed=1.0))
+        self.assertFalse(leaving(track([(0, 100, 120, 300)] * 7), shape, 0.02, elapsed=1.0))
+        # 안쪽으로 들어오는 사람
+        self.assertFalse(leaving(track(out["left"][::-1]), shape, 0.02, elapsed=1.0))
+        # 얇아지다가 가장자리에서 멈춰 선 사람 (마지막 절반 구간에서 안 움직임)
+        stopped = [(0, 100, 120 - 20 * i, 300) for i in range(4)] + [(0, 100, 60, 300)] * 3
+        self.assertFalse(leaving(track(stopped), shape, 0.02, elapsed=1.0))
+        # 중간에 크게 커졌다면 나가는 중이 아니다
+        bumpy = [(0, 100, 120, 300), (0, 100, 110, 300), (0, 100, 150, 300), (0, 100, 90, 300), (0, 100, 80, 300)]
+        self.assertFalse(leaving(track(bumpy), shape, 0.02, elapsed=1.0))
+        # 기록이 부족하면(막 나타남) 판단하지 않는다
+        self.assertFalse(leaving(track(out["left"][:2]), shape, 0.02, elapsed=1.0))
         # 가장자리에 안 닿은 사람은 해당 없음
-        self.assertFalse(leaving((200, 100, 230, 300), None, shape, 0.02))
+        self.assertFalse(leaving(track([(200 - 10 * i, 100, 230 - 20 * i, 300) for i in range(7)]), shape, 0.02,
+                                 elapsed=1.0))
+        # fps가 달라도 같은 판단: 5fps로 같은 움직임
+        slow = [(i / 5, (0, 100, 120 - 30 * i, 300)) for i in range(3)]
+        self.assertTrue(leaving(slow, shape, 0.02, elapsed=1.0))
+
+    def test_thin_person_standing_at_edge_stays_covered(self):
+        """(가) 화면 끝에서 폭이 그대로인 채(얇게) 서 있다가 놓친 사람은 edge_cover에 풀리지 않고 max_cover까지 가린다."""
+        tracker = GapTracker(edge_cover=0.4, max_cover=1.5)
+        stand = lambda: person(96, track_id=1, w=4)       # 폭 4 / 높이 20: 예전 규칙의 '얇은 조각'
+        push_all(tracker, [frame(n, stand(), at=(96,)) for n in range(1, 9)])
+        push_all(tracker, [frame(n, at=(96,)) for n in range(9, 20)])   # 놓친 지 1.1초
+        self.assertEqual(len(tracker.known), 1)
+        push_all(tracker, [frame(n, at=(96,)) for n in range(20, 25)])  # 1.5초가 지나면 풀린다
+        self.assertEqual(len(tracker.known), 0)
+
+    def test_person_thinning_out_of_edge_is_released_early(self):
+        """(나) 점점 얇아지며 오른쪽 끝으로 빠져나간 사람은 edge_cover(0.4초) 뒤에 풀린다."""
+        tracker = GapTracker(edge_cover=0.4, max_cover=1.5)
+        xs = (86, 88, 90, 92, 94, 96)                     # 보이는 폭 10, 10, 10, 8, 6, 4
+        push_all(tracker, [frame(n, person(x, track_id=1)) for n, x in enumerate(xs, 1)])
+        push_all(tracker, [frame(n) for n in range(7, 10)])   # 놓친 지 0.3초: 아직 가림
+        self.assertEqual(len(tracker.known), 1)
+        push_all(tracker, [frame(n) for n in range(10, 12)])  # 0.5초
+        self.assertEqual(len(tracker.known), 0)
 
 if __name__ == "__main__":
     unittest.main()
