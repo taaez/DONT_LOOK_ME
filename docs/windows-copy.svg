@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="418" font-family="sans-serif" fill="#162f49">
+<rect width="100%" height="100%" fill="#f5f8fa"/>
+<text x="28" y="34" font-weight="bold" font-size="21">Windows · Synthetic bytearray copy</text>
+<text x="28" y="62">Payload GB/s   |   bars = median, lines = min–max</text>
+<text x="28" y="101">32 KiB</text>
+<rect x="150" y="84" width="401.4120515318799" height="24" rx="4" fill="#39aba4"/>
+<path d="M549.9419892701746 96 H554.854542089636" stroke="#162f49" stroke-width="3"/>
+<text x="650" y="101">50.98</text>
+<text x="28" y="149">256 KiB</text>
+<rect x="150" y="132" width="467.72094060639847" height="24" rx="4" fill="#39aba4"/>
+<path d="M603.6189161207693 144 H620.0" stroke="#162f49" stroke-width="3"/>
+<text x="650" y="149">59.41</text>
+<text x="28" y="197">1,024 KiB</text>
+<rect x="150" y="180" width="225.4287873481505" height="24" rx="4" fill="#39aba4"/>
+<path d="M373.53608639281845 192 H380.28325186598954" stroke="#162f49" stroke-width="3"/>
+<text x="650" y="197">28.63</text>
+<text x="28" y="245">4,096 KiB</text>
+<rect x="150" y="228" width="297.5780243090509" height="24" rx="4" fill="#39aba4"/>
+<path d="M432.3976561400184 240 H451.9124190204919" stroke="#162f49" stroke-width="3"/>
+<text x="650" y="245">37.80</text>
+<text x="28" y="293">16,384 KiB</text>
+<rect x="150" y="276" width="133.259718590613" height="24" rx="4" fill="#39aba4"/>
+<path d="M276.83364618699215 288 H300.21202509009686" stroke="#162f49" stroke-width="3"/>
+<text x="650" y="293">16.93</text>
+<text x="28" y="341">65,536 KiB</text>
+<rect x="150" y="324" width="84.28733082549503" height="24" rx="4" fill="#39aba4"/>
+<path d="M231.89564269709678 336 H256.53968982567926" stroke="#162f49" stroke-width="3"/>
+<text x="650" y="341">10.71</text>
+</svg>

@@ -128,9 +128,17 @@ def apply_mask(
     color: tuple[int, int, int] = (40, 40, 40),
     outline: bool = False,
     mosaic_block: int = 22,
+    copy_stats=None,
 ) -> np.ndarray:
     """frame에서 union(>0) 영역에 선택한 마스킹 표현 모드를 적용한 새 프레임을 반환한다."""
-    out = frame.copy()
+    if copy_stats is None:
+        out = frame.copy()
+    else:
+        import time
+        start = time.perf_counter_ns()
+        out = frame.copy()
+        copy_stats["mask_copy_ms"] = (time.perf_counter_ns() - start) / 1e6
+        copy_stats["mask_copy_bytes"] = out.nbytes
     if union is None:
         return out
 
